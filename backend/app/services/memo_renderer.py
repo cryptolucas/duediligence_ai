@@ -6,6 +6,7 @@ activar/desactivar un ajuste de EBITDA el memo se actualiza sin volver a llamar 
 
 Marcadores soportados:
     {{metric:<nombre>:<periodo>}}            ej. {{metric:ebitda_adjusted:2025}}
+                                             (gross_debt_to_ebitda_reported = definición típica de covenant)
     {{growth:<revenue_cagr_pct|ebitda_adjusted_cagr_pct>}}
     {{valuation:<ESCENARIO>:<multiple|enterprise_value|net_debt|equity_value|implied_ev_revenue>}}
     {{valuation:sector_label}}
@@ -91,7 +92,17 @@ def _metric_resolvers(result: FinancialEngineResult) -> dict[str, Callable[[str]
         "net_debt": by(lev, lambda r: r.net_financial_debt_cop, format_cop_millions),
         "net_debt_to_ebitda_reported": by(lev, lambda r: r.net_debt_to_ebitda_reported, format_multiple),
         "net_debt_to_ebitda_adjusted": by(lev, lambda r: r.net_debt_to_ebitda_adjusted, format_multiple),
+        # Misma definición que suelen usar los covenants bancarios: deuda financiera bruta / EBITDA reportado.
+        "gross_debt_to_ebitda_reported": lambda p: format_multiple(gross_debt_to_ebitda_reported(result, p)),
     }
+
+
+def gross_debt_to_ebitda_reported(result: FinancialEngineResult, period: str) -> Optional[float]:
+    lev = next((r for r in result.leverage if r.period == period), None)
+    inc = next((r for r in result.income_statement if r.period == period), None)
+    if lev is None or inc is None or inc.ebitda_reported_cop <= 0:
+        return None
+    return round(lev.gross_financial_debt_cop / inc.ebitda_reported_cop, 2)
 
 
 def resolve_placeholder(token: str, result: FinancialEngineResult) -> Optional[str]:
@@ -137,6 +148,9 @@ def resolve_placeholder(token: str, result: FinancialEngineResult) -> Optional[s
 
     if kind == "contingencies" and len(args) == 1:
         c = result.contingencies
+        if not c.proceeding_ids:
+            # Un cero sin procesos identificados no es un cero verificado: es ausencia de información.
+            return "sin información en los documentos" if args[0] in ("unprovisioned", "total_claimed") else "n/d"
         field_map = {
             "unprovisioned": format_cop_millions(c.unprovisioned_probable_or_possible_cop),
             "total_claimed": format_cop_millions(c.total_claimed_cop),

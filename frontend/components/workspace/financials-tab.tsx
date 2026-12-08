@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input, Label, Select, Textarea } from "@/components/ui/input";
+import { Segmented, type SegmentOption } from "@/components/ui/segmented";
 import { Switch } from "@/components/ui/switch";
 import { CitationBadge } from "./citation-badge";
 import { useWorkspace } from "./workspace-context";
@@ -23,6 +24,7 @@ interface RowDef {
   negate?: boolean;
   strong?: boolean;
   subtle?: boolean;
+  hint?: string;
 }
 
 function byPeriod<T extends { period: string }>(rows: T[]) {
@@ -47,10 +49,10 @@ function FinancialTable({ title, rows, f }: { title: string; rows: RowDef[]; f: 
       <CardContent className="overflow-x-auto p-0 pb-2">
         <table className="w-full text-sm">
           <thead>
-            <tr className="border-b text-xs text-muted-foreground">
-              <th className="px-4 py-1.5 text-left font-medium">Concepto</th>
+            <tr className="border-b text-sm text-muted-foreground">
+              <th className="px-5 py-2 text-left font-medium">Concepto</th>
               {f.periods.map((p) => (
-                <th key={p} className="px-4 py-1.5 text-right font-medium">
+                <th key={p} className="px-5 py-2 text-right font-medium">
                   {p}
                 </th>
               ))}
@@ -59,12 +61,15 @@ function FinancialTable({ title, rows, f }: { title: string; rows: RowDef[]; f: 
           <tbody>
             {rows.map((row) => (
               <tr key={row.label} className={cn("border-b last:border-0", row.strong && "bg-muted/50 font-semibold")}>
-                <td className={cn("px-4 py-1.5", row.subtle && "pl-7 text-xs text-muted-foreground")}>{row.label}</td>
+                <td className={cn("px-5 py-2", row.subtle && "pl-8 text-muted-foreground")}>
+                  {row.label}
+                  {row.hint && <span className="block text-xs font-normal text-muted-foreground">{row.hint}</span>}
+                </td>
                 {f.periods.map((p) => {
                   if (row.kind === "check") {
                     const bal = f.balance_sheet.find((b) => b.period === p)!.balance_check;
                     return (
-                      <td key={p} className="num px-4 py-1.5">
+                      <td key={p} className="num px-5 py-2">
                         {bal.is_balanced ? (
                           <CheckCircle2 className="ml-auto h-4 w-4 text-positive" aria-label="Cuadra" />
                         ) : (
@@ -77,7 +82,7 @@ function FinancialTable({ title, rows, f }: { title: string; rows: RowDef[]; f: 
                   const value = traced ? traced.value_cop : row.value(p);
                   const text = fmt(row.kind, value, row.negate);
                   return (
-                    <td key={p} className={cn("num px-4 py-1.5", row.subtle && "text-xs text-muted-foreground")}>
+                    <td key={p} className={cn("num px-5 py-2", row.subtle && "text-muted-foreground")}>
                       {traced && traced.source_citation_ids.length > 0 ? (
                         <button
                           className="rounded px-1 underline decoration-dotted decoration-primary/40 underline-offset-2 hover:bg-accent"
@@ -119,11 +124,11 @@ function EbitdaSandbox() {
     <Card>
       <CardHeader className="flex-row flex-wrap items-start justify-between gap-2 space-y-0">
         <div>
-          <CardTitle>Puente de EBITDA interactivo</CardTitle>
-          <CardDescription>Cada switch recalcula EBITDA ajustado, apalancamiento, valoración y memo con el motor determinista.</CardDescription>
+          <CardTitle>Ajustes de EBITDA</CardTitle>
+          <CardDescription>Acepte o rechace cada ajuste: el EBITDA, la valoración y el memo se recalculan al instante.</CardDescription>
         </div>
         <div className="flex items-center gap-2">
-          <Select value={period} onChange={(e) => setPeriod(e.target.value)} className="h-8 w-24 text-xs" aria-label="Periodo">
+          <Select value={period} onChange={(e) => setPeriod(e.target.value)} className="h-9 w-24" aria-label="Periodo">
             {f.periods.map((p) => (
               <option key={p}>{p}</option>
             ))}
@@ -132,18 +137,18 @@ function EbitdaSandbox() {
         </div>
       </CardHeader>
       <CardContent className="space-y-3">
-        <div className="flex items-center justify-between rounded-md bg-muted px-3 py-2 text-sm">
+        <div className="flex items-center justify-between rounded-lg bg-muted px-4 py-2.5">
           <span>EBITDA reportado {period}</span>
           <span className="font-semibold tabular-nums">{moneyWithUnit(bridge.ebitda_reported_cop, unit, trm)}</span>
         </div>
         {adjustments.length === 0 && (
-          <p className="rounded-md border border-dashed p-3 text-center text-xs text-muted-foreground">
+          <p className="rounded-lg border border-dashed p-4 text-center text-sm text-muted-foreground">
             No hay ajustes propuestos para {period}. Agregue uno manual si tiene soporte.
           </p>
         )}
         <ul className="space-y-2">
           {adjustments.map((adj) => (
-            <li key={adj.id} className={cn("rounded-md border p-3 transition-opacity", adj.status !== "ACCEPTED" && "opacity-75")}>
+            <li key={adj.id} className={cn("rounded-lg border p-4 transition-colors", adj.status === "PENDING_REVIEW" && "border-amber-300 bg-amber-50/40")}>
               <div className="flex items-start gap-3">
                 <Switch
                   checked={adj.status === "ACCEPTED"}
@@ -154,22 +159,22 @@ function EbitdaSandbox() {
                 />
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-sm font-medium">{adj.title}</span>
+                    <span className="font-medium">{adj.title}</span>
                     {statusBadge(adj)}
                     <Badge variant="outline">{ADJ_CATEGORY_LABEL[adj.category]}</Badge>
                     {adj.origin === "ANALYST_MANUAL" && <Badge variant="secondary">Manual</Badge>}
                   </div>
-                  <p className="mt-1 text-xs text-muted-foreground">{adj.rationale}</p>
+                  <p className="mt-1 text-sm text-muted-foreground">{adj.rationale}</p>
                   <div className="mt-1.5 flex flex-wrap items-center gap-2">
                     <CitationBadge citation={adj.citation} />
                     {adj.status === "PENDING_REVIEW" && (
-                      <button className="text-xs text-primary hover:underline" disabled={busy} onClick={() => recalc({ adjustment_statuses: { [adj.id]: "REJECTED" } })}>
+                      <button className="text-sm text-primary hover:underline" disabled={busy} onClick={() => recalc({ adjustment_statuses: { [adj.id]: "REJECTED" } })}>
                         Rechazar
                       </button>
                     )}
                     {adj.status !== "PENDING_REVIEW" && (
                       <button
-                        className="text-xs text-muted-foreground hover:underline"
+                        className="text-sm text-muted-foreground hover:underline"
                         disabled={busy}
                         onClick={() => recalc({ adjustment_statuses: { [adj.id]: "PENDING_REVIEW" } })}
                       >
@@ -179,7 +184,7 @@ function EbitdaSandbox() {
                   </div>
                 </div>
                 <div className="flex flex-col items-end gap-1">
-                  <span className={cn("text-sm font-semibold tabular-nums", adj.amount_cop < 0 ? "text-destructive" : "text-positive")}>
+                  <span className={cn("font-semibold tabular-nums", adj.amount_cop < 0 ? "text-destructive" : "text-positive")}>
                     {adj.amount_cop >= 0 ? "+" : ""}
                     {moneyWithUnit(adj.amount_cop, unit, trm)}
                   </span>
@@ -199,13 +204,13 @@ function EbitdaSandbox() {
             </li>
           ))}
         </ul>
-        <div className="space-y-1 rounded-md border bg-card px-3 py-2 text-sm">
-          <div className="flex justify-between text-xs text-muted-foreground">
+        <div className="space-y-1 rounded-lg border bg-card px-4 py-3">
+          <div className="flex justify-between text-sm text-muted-foreground">
             <span>Ajustes aceptados</span>
             <span className="tabular-nums">{moneyWithUnit(bridge.total_accepted_adjustments_cop, unit, trm)}</span>
           </div>
           {bridge.total_pending_adjustments_cop !== 0 && (
-            <div className="flex justify-between text-xs text-muted-foreground">
+            <div className="flex justify-between text-sm text-muted-foreground">
               <span>Pendientes (excluidos del cálculo)</span>
               <span className="tabular-nums">{moneyWithUnit(bridge.total_pending_adjustments_cop, unit, trm)}</span>
             </div>
@@ -214,7 +219,7 @@ function EbitdaSandbox() {
             <span>EBITDA ajustado {period}</span>
             <span className="tabular-nums">
               {moneyWithUnit(bridge.ebitda_adjusted_cop, unit, trm)}{" "}
-              <span className="text-xs font-normal text-muted-foreground">({formatPct(inc.ebitda_adjusted_margin_pct)})</span>
+              <span className="text-sm font-normal text-muted-foreground">({formatPct(inc.ebitda_adjusted_margin_pct)})</span>
             </span>
           </div>
         </div>
@@ -375,7 +380,7 @@ function ValuationCard() {
       <CardHeader>
         <CardTitle>Valoración por múltiplos sectoriales ({v.valuation_period})</CardTitle>
         <CardDescription>
-          {v.sector_label ?? "Sin sector"} · CIIU {v.ciiu_code} · Benchmarks {v.benchmark_status === "REFERENCIAL_NO_OFICIAL" ? "referenciales (no oficiales)" : v.benchmark_status}
+          {v.sector_label ?? "Sin sector"} · CIIU {v.ciiu_code}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -412,24 +417,36 @@ function ValuationCard() {
             </tbody>
           </table>
         )}
-        <div className="rounded-md bg-muted/60 p-2 text-xs">
+        <p className="rounded-lg border border-dashed px-3 py-2 text-sm text-muted-foreground">
+          <span className="font-medium text-foreground">Origen de los múltiplos y benchmarks: </span>
+          {v.benchmark_status === "REFERENCIAL_NO_OFICIAL"
+            ? "rangos referenciales calibrados para esta versión a partir de rangos típicos de empresas privadas medianas en Colombia. No son cifras oficiales de Supersociedades: recalíbrelos con transacciones comparables antes de llevarlos a Comité."
+            : v.benchmark_status}
+        </p>
+        <div className="rounded-lg bg-muted/60 p-3 text-sm">
           Contingencias probables/posibles sin provisión:{" "}
-          <button
-            className="font-semibold underline decoration-dotted"
-            onClick={() =>
-              openCitations(
-                view.dossier.corporate_profile.legal_proceedings.map((p) => p.citation),
-                "Contingencias",
-              )
-            }
-          >
-            {moneyWithUnit(f.contingencies.unprovisioned_probable_or_possible_cop, unit, trm)}
-          </button>{" "}
-          ({formatPct(f.contingencies.unprovisioned_pct_of_adjusted_ebitda)} del EBITDA ajustado;{" "}
-          {formatPct(f.contingencies.unprovisioned_pct_of_base_equity_value)} del Equity base). No se descuentan del Equity Value.
+          {f.contingencies.proceeding_ids.length === 0 ? (
+            <span className="font-semibold">sin información (los documentos no mencionan procesos; no equivale a cero).</span>
+          ) : (
+            <>
+              <button
+                className="font-semibold underline decoration-dotted"
+                onClick={() =>
+                  openCitations(
+                    view.dossier.corporate_profile.legal_proceedings.map((p) => p.citation),
+                    "Contingencias",
+                  )
+                }
+              >
+                {moneyWithUnit(f.contingencies.unprovisioned_probable_or_possible_cop, unit, trm)}
+              </button>{" "}
+              ({formatPct(f.contingencies.unprovisioned_pct_of_adjusted_ebitda)} del EBITDA ajustado;{" "}
+              {formatPct(f.contingencies.unprovisioned_pct_of_base_equity_value)} del Equity base). No se descuentan del Equity Value.
+            </>
+          )}
         </div>
         {Object.keys(bench).length > 0 && (
-          <table className="w-full text-xs">
+          <table className="w-full text-sm">
             <thead className="text-muted-foreground">
               <tr className="border-b">
                 <th className="py-1 text-left font-medium">Empresa vs. sector</th>
@@ -471,7 +488,7 @@ function DataQuality() {
         <CardTitle>Calidad de datos</CardTitle>
         <CardDescription>Lo que no se pudo leer o mapear con certeza se reporta aquí; nunca se imputa un valor.</CardDescription>
       </CardHeader>
-      <CardContent className="space-y-2 text-xs">
+      <CardContent className="space-y-2 text-sm">
         {view.dossier.pre_closing_trial_balance_periods.length > 0 && (
           <p className="flex items-start gap-1.5">
             <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
@@ -499,8 +516,11 @@ function DataQuality() {
   );
 }
 
+type Section = "adjustments" | "valuation" | "income" | "balance" | "wc" | "quality";
+
 export function FinancialsTab() {
   const { view } = useWorkspace();
+  const [section, setSection] = useState<Section>("adjustments");
   const f = view.financials;
   const inc = byPeriod(f.income_statement);
   const bal = byPeriod(f.balance_sheet);
@@ -555,17 +575,38 @@ export function FinancialsTab() {
     { label: "Deuda financiera neta", kind: "money", value: (p) => lev(p).net_financial_debt_cop, strong: true },
     { label: "Deuda neta / EBITDA reportado", kind: "mult", value: (p) => lev(p).net_debt_to_ebitda_reported },
     { label: "Deuda neta / EBITDA ajustado", kind: "mult", value: (p) => lev(p).net_debt_to_ebitda_adjusted, strong: true },
+    {
+      label: "Deuda financiera / EBITDA reportado",
+      hint: "Definición habitual de covenant bancario. Aproximación: valide la fórmula exacta en el contrato de crédito.",
+      kind: "mult",
+      value: (p) => {
+        const e = inc(p).ebitda_reported_cop;
+        return e > 0 ? lev(p).gross_financial_debt_cop / e : null;
+      },
+    },
     { label: "Cobertura de intereses (EBITDA aj.)", kind: "mult", value: (p) => lev(p).interest_coverage_ebitda_adjusted },
+  ];
+
+  const pending = view.dossier.ebitda_adjustments.filter((a) => a.status === "PENDING_REVIEW").length;
+  const qualityCount = view.dossier.unreadable_or_unmapped_items.length + f.warnings.length;
+  const options: SegmentOption<Section>[] = [
+    { id: "adjustments", label: "Ajustes de EBITDA", count: pending },
+    { id: "valuation", label: "Valoración" },
+    { id: "income", label: "Resultados" },
+    { id: "balance", label: "Balance" },
+    { id: "wc", label: "Capital de trabajo y deuda" },
+    ...(qualityCount || view.dossier.pre_closing_trial_balance_periods.length ? [{ id: "quality" as const, label: "Calidad de datos", count: qualityCount }] : []),
   ];
 
   return (
     <div className="space-y-4">
-      <EbitdaSandbox />
-      <ValuationCard />
-      <FinancialTable title="Estado de resultados" rows={incomeRows} f={f} />
-      <FinancialTable title="Balance general" rows={balanceRows} f={f} />
-      <FinancialTable title="Capital de trabajo y apalancamiento" rows={wcRows} f={f} />
-      <DataQuality />
+      <Segmented options={options} value={section} onChange={setSection} ariaLabel="Secciones financieras" />
+      {section === "adjustments" && <EbitdaSandbox />}
+      {section === "valuation" && <ValuationCard />}
+      {section === "income" && <FinancialTable title="Estado de resultados" rows={incomeRows} f={f} />}
+      {section === "balance" && <FinancialTable title="Balance general" rows={balanceRows} f={f} />}
+      {section === "wc" && <FinancialTable title="Capital de trabajo y apalancamiento" rows={wcRows} f={f} />}
+      {section === "quality" && <DataQuality />}
     </div>
   );
 }

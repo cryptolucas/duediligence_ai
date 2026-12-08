@@ -29,9 +29,28 @@ export function buildCitationIndex(dossier: DealDossier, extra: SourceCitation[]
   return index;
 }
 
-/** Convierte marcadores del backend a Markdown que el renderizador transforma en badges. */
+/**
+ * Convierte marcadores del backend a Markdown que el renderizador transforma en badges:
+ * - [[cite:id]] -> cita clicable.
+ * - ⟦pendiente de verificar⟧ / ⟦cita no verificada⟧ -> aviso «pendiente de verificar».
+ * - ⟦MISSING_DATA: token⟧ / ⟦dato faltante: token⟧ -> aviso «dato no disponible».
+ */
 export function prepareMarkdown(markdown: string): string {
   return markdown
     .replace(/\[\[cite:([A-Za-z0-9_\-]+)\]\]/g, (_, id: string) => `[§](#cite-${id})`)
-    .replace(/⟦([^⟧]+)⟧/g, (_, inner: string) => `\`${inner.trim()}\``);
+    .replace(/⟦([^⟧]+)⟧/g, (_, inner: string) => {
+      const text = inner.trim();
+      if (/^(pendiente de verificar|cita no verificada)$/i.test(text)) return "[§](#flag-unverified)";
+      const missing = /^(MISSING_DATA|dato faltante):?\s*(.*)$/i.exec(text);
+      if (missing) return `[§](#flag-missing-${encodeURIComponent(missing[2] || "dato")})`;
+      return `\`${text}\``;
+    });
+}
+
+/** Cuenta avisos que deberían resolverse antes de exportar un documento final. */
+export function countUnresolved(markdown: string): { unverified: number; missing: number } {
+  return {
+    unverified: (markdown.match(/⟦(pendiente de verificar|cita no verificada)⟧/gi) ?? []).length,
+    missing: (markdown.match(/⟦(MISSING_DATA|dato faltante)[^⟧]*⟧/gi) ?? []).length,
+  };
 }

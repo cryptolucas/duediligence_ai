@@ -151,6 +151,13 @@ export const SLOT_FORM_FIELD: Record<UploadSlotId, string> = {
   OTHER: "other_files",
 };
 
+export interface Trm {
+  value: number | null;
+  date: string | null;
+  source: string;
+  available: boolean;
+}
+
 export interface Health {
   status: string;
   version: string;
@@ -193,5 +200,7 @@ export const api = {
   listJobs: () => request<JobStatus[]>("/api/jobs"),
   recalculate: (id: string, body: RecalculateRequest) =>
     request<RecalculateResponse>(`/api/deals/${encodeURIComponent(id)}/recalculate`, json(body)),
+  deleteDeal: (id: string) => request<{ deleted: string }>(`/api/deals/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  trm: () => request<Trm>("/api/fx/trm", { retries: 1 }),
   chat: (id: string, message: string) => request<ChatResponse>(`/api/deals/${encodeURIComponent(id)}/chat`, json({ message })),
 };

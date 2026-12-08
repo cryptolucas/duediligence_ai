@@ -4,26 +4,31 @@
 
 @layer base {
   :root {
-    --background: 210 20% 98%;
-    --foreground: 222 47% 11%;
+    --background: 220 20% 97.5%;
+    --foreground: 222 47% 7%;
     --card: 0 0% 100%;
-    --card-foreground: 222 47% 11%;
+    --card-foreground: 222 47% 7%;
     --primary: 215 55% 24%;
     --primary-foreground: 210 40% 98%;
     --secondary: 214 32% 94%;
-    --secondary-foreground: 222 47% 15%;
-    --muted: 214 30% 95%;
-    --muted-foreground: 215 16% 40%;
-    --accent: 214 60% 94%;
+    --secondary-foreground: 222 47% 12%;
+    --muted: 216 28% 95%;
+    --muted-foreground: 217 17% 32%;
+    --accent: 214 60% 95%;
     --accent-foreground: 215 55% 24%;
-    --destructive: 0 72% 45%;
+    --destructive: 0 72% 42%;
     --destructive-foreground: 0 0% 100%;
-    --positive: 152 60% 32%;
-    --warning: 32 90% 42%;
-    --border: 214 25% 88%;
-    --input: 214 25% 85%;
+    --positive: 152 62% 28%;
+    --warning: 32 92% 36%;
+    --border: 216 22% 88%;
+    --input: 216 22% 82%;
     --ring: 215 55% 35%;
-    --radius: 0.5rem;
+    --radius: 0.625rem;
+  }
+
+  /* Letra más grande para lectura prolongada: todo el sistema escala en rem. */
+  html {
+    font-size: 17px;
   }
 
   * {
@@ -34,6 +39,16 @@
     @apply bg-background text-foreground antialiased;
     font-feature-settings: "tnum" 1;
   }
+
+  /* Campos numéricos sin flechas de incremento (confunden al escribir tasas o montos). */
+  input[type="number"]::-webkit-outer-spin-button,
+  input[type="number"]::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+  input[type="number"] {
+    -moz-appearance: textfield;
+  }
 }
 
 @layer components {
@@ -41,34 +56,76 @@
     @apply tabular-nums text-right whitespace-nowrap;
   }
 
+  .section-title {
+    @apply text-base font-semibold tracking-tight;
+  }
+
+  .memo {
+    @apply text-foreground;
+  }
   .memo h1 {
-    @apply text-xl font-semibold tracking-tight mb-3;
+    @apply mb-4 text-2xl font-semibold tracking-tight;
   }
   .memo h2 {
-    @apply text-base font-semibold mt-6 mb-2 text-primary border-b pb-1;
+    @apply mb-2 mt-8 border-b pb-1.5 text-lg font-semibold text-primary;
+  }
+  .memo h3 {
+    @apply mb-1 mt-5 text-base font-semibold;
   }
   .memo p {
-    @apply my-2 leading-relaxed text-[0.92rem];
+    @apply my-2.5 text-[0.95rem] leading-7;
   }
   .memo ul {
-    @apply list-disc pl-5 my-2 space-y-1 text-[0.92rem];
+    @apply my-2.5 list-disc space-y-1.5 pl-5 text-[0.95rem] leading-7;
   }
   .memo ol {
-    @apply list-decimal pl-5 my-2 space-y-1 text-[0.92rem];
+    @apply my-2.5 list-decimal space-y-1.5 pl-5 text-[0.95rem] leading-7;
   }
   .memo table {
-    @apply w-full my-3 text-sm border-collapse;
+    @apply my-4 w-full border-collapse text-sm;
   }
   .memo th {
-    @apply bg-muted text-left font-medium px-2 py-1.5 border;
+    @apply border-b-2 bg-muted/60 px-3 py-2 text-left font-semibold;
   }
   .memo td {
-    @apply px-2 py-1.5 border tabular-nums;
+    @apply border-b px-3 py-2 tabular-nums;
   }
   .memo strong {
     @apply font-semibold;
   }
+  .memo blockquote {
+    @apply my-3 rounded-md border-l-4 border-amber-400 bg-amber-50 px-3 py-2 text-sm text-amber-950;
+  }
+  .memo blockquote p {
+    @apply my-0 text-sm leading-6;
+  }
   .memo code {
-    @apply rounded bg-destructive/10 text-destructive px-1 text-xs font-mono;
+    @apply rounded bg-muted px-1 font-mono text-xs;
+  }
+}
+
+/* Exportación a PDF: solo se imprime el memo preparado para exportar. */
+.print-only {
+  display: none;
+}
+@media print {
+  @page {
+    margin: 16mm 14mm;
+  }
+  html {
+    font-size: 11pt;
+  }
+  body:has(> .print-only) > *:not(.print-only) {
+    display: none !important;
+  }
+  .print-only {
+    display: block;
+  }
+  .print-only .memo h2 {
+    break-after: avoid;
+  }
+  .print-only .memo table,
+  .print-only .memo li {
+    break-inside: avoid;
   }
 }

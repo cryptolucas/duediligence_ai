@@ -43,22 +43,31 @@ export function ProcessingView({ job }: { job: JobStatus }) {
   const events = [...job.events].reverse().slice(0, 12);
   const effectiveMode = job.effective_mode as keyof typeof MODE_LABEL;
 
+  // El avance se ve en el título de la pestaña: el analista puede seguir trabajando en otra.
+  useEffect(() => {
+    const previous = document.title;
+    document.title = failed ? "Error en el análisis · Catalejo" : `(${job.progress_pct} %) Analizando… · Catalejo`;
+    return () => {
+      document.title = previous;
+    };
+  }, [failed, job.progress_pct]);
+
   return (
-    <main className="mx-auto max-w-3xl px-4 py-8">
+    <main className="mx-auto max-w-2xl px-4 py-12">
       <Card>
         <CardHeader>
           <div className="flex flex-wrap items-center gap-2">
-            <CardTitle className="text-base">{failed ? "El procesamiento falló" : "Procesando el expediente"}</CardTitle>
+            <CardTitle className="text-xl">{failed ? "El análisis no pudo terminar" : "Analizando el expediente"}</CardTitle>
             <Badge variant="muted">{MODE_LABEL[effectiveMode] ?? job.effective_mode}</Badge>
           </div>
           <CardDescription>{job.mode_reason}</CardDescription>
         </CardHeader>
         <CardContent className="space-y-5">
           <div>
-            <div className="mb-1 flex justify-between text-xs text-muted-foreground">
+            <div className="mb-1.5 flex justify-between gap-3 text-sm text-muted-foreground">
               <span>{failed ? "Detenido" : job.current_message || "En cola"}</span>
               <span className="tabular-nums">
-                {job.progress_pct} % · {formatElapsed(elapsed)} · {job.llm_calls} llamadas LLM
+                {job.progress_pct} % · {formatElapsed(elapsed)}
               </span>
             </div>
             <div className="h-2 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuenow={job.progress_pct} aria-valuemin={0} aria-valuemax={100}>
@@ -82,7 +91,7 @@ export function ProcessingView({ job }: { job: JobStatus }) {
                 >
                   <StepIcon state={step.state} />
                 </span>
-                <span className={cn("text-sm", step.state === "pending" && "text-muted-foreground", step.state === "running" && "font-medium")}>
+                <span className={cn(step.state === "pending" && "text-muted-foreground", step.state === "running" && "font-medium")}>
                   {i + 1}. {step.label}
                 </span>
                 {step.node === "node_deterministic_financial_engine" && <Badge variant="outline">0 LLM</Badge>}
@@ -99,7 +108,7 @@ export function ProcessingView({ job }: { job: JobStatus }) {
 
           {job.document_names.length > 0 && (
             <div>
-              <h3 className="mb-1 text-xs font-semibold text-muted-foreground">Documentos</h3>
+              <h3 className="mb-1.5 text-sm font-medium text-muted-foreground">Documentos</h3>
               <ul className="flex flex-wrap gap-1.5">
                 {job.document_names.map((name) => (
                   <li key={name} className="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-xs">
@@ -111,8 +120,10 @@ export function ProcessingView({ job }: { job: JobStatus }) {
           )}
 
           {events.length > 0 && (
-            <div>
-              <h3 className="mb-1 text-xs font-semibold text-muted-foreground">Actividad reciente</h3>
+            <details>
+              <summary className="mb-1 cursor-pointer text-sm font-medium text-muted-foreground">
+                Ver actividad detallada ({job.llm_calls} llamadas a la IA)
+              </summary>
               <ul className="max-h-56 space-y-1 overflow-y-auto rounded-md border bg-muted/30 p-2 font-mono text-[11px]">
                 {events.map((e, i) => (
                   <li key={`${e.at}-${i}`} className={cn(e.type === "error" && "text-destructive")}>
@@ -120,7 +131,7 @@ export function ProcessingView({ job }: { job: JobStatus }) {
                   </li>
                 ))}
               </ul>
-            </div>
+            </details>
           )}
 
           {failed ? (
@@ -128,12 +139,12 @@ export function ProcessingView({ job }: { job: JobStatus }) {
               <Link href="/deals/new">Volver a cargar documentos</Link>
             </Button>
           ) : (
-            <div className="space-y-1 text-xs text-muted-foreground">
+            <div className="space-y-1.5 rounded-lg bg-muted/60 p-3 text-sm text-muted-foreground">
               <p>
-                Normalmente tarda entre 2 y 8 minutos. Si el modelo gratuito de IA alcanza su límite por minuto, el sistema espera y
-                reintenta solo: es normal que un paso se quede quieto un momento.
+                Suele tardar entre <strong className="font-medium text-foreground">3 y 10 minutos</strong>, según el tamaño de los documentos. Si
+                un paso se queda quieto, el modelo gratuito de IA está esperando su turno: el sistema reintenta solo.
               </p>
-              <p>Puede cerrar esta pestaña: el procesamiento continúa en el servidor y la operación aparecerá en «Operaciones» de este navegador.</p>
+              <p>Puede cerrar esta pestaña: el análisis continúa y aparecerá en «Operaciones».</p>
             </div>
           )}
         </CardContent>

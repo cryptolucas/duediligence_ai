@@ -230,22 +230,17 @@ export default function NewDealPage() {
         : "El servidor no tiene un modelo de IA configurado: el análisis se hará con reglas deterministas (cifras completas y red flags por reglas, sin ajustes de EBITDA automáticos).";
 
   return (
-    <main className="mx-auto max-w-4xl space-y-6 px-4 py-8">
+    <main className="mx-auto max-w-3xl space-y-8 px-4 py-10 sm:px-6">
       <div>
-        <h1 className="text-xl font-semibold tracking-tight">Nueva operación</h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Cargue los 3 documentos obligatorios de la empresa y, si quiere, otros archivos que complementen el análisis. Cada archivo se revisa
-          al cargarlo: verá si es correcto o qué debe corregir.
-        </p>
+        <h1 className="text-3xl font-semibold tracking-tight">Nueva operación</h1>
+        <p className="mt-1 text-muted-foreground">Cargue los 3 documentos de la empresa. Cada archivo se revisa al instante.</p>
       </div>
 
-      <div className="flex flex-col gap-3 rounded-lg border bg-accent/40 p-4 sm:flex-row sm:items-center">
+      <div className="flex flex-col gap-3 rounded-xl border bg-accent/50 p-4 sm:flex-row sm:items-center">
         <Info className="h-5 w-5 shrink-0 text-primary" />
-        <div className="flex-1 text-sm">
-          <p className="font-medium">¿Quiere ver primero cómo funciona?</p>
-          <p className="text-muted-foreground">
-            Abra un caso de ejemplo (Alimentos y Conservas del Oriente S.A.S., datos ficticios) con el resultado completo en segundos.
-          </p>
+        <div className="flex-1">
+          <p className="font-medium">¿Primera vez? Vea un caso de ejemplo</p>
+          <p className="text-sm text-muted-foreground">Empresa ficticia con el análisis completo, listo en segundos.</p>
         </div>
         <Button onClick={openDemo} disabled={busy !== null} variant="outline" className="shrink-0">
           {busy === "demo" ? <Loader2 className="animate-spin" /> : <PlayCircle />} Abrir caso demo
@@ -270,8 +265,8 @@ export default function NewDealPage() {
         <>
           <section className="space-y-3">
             <div>
-              <h2 className="text-base font-semibold">Paso 1 · Documentos obligatorios</h2>
-              <p className="text-sm text-muted-foreground">Los tres son necesarios para iniciar el análisis. Cada uno va en su propia casilla.</p>
+              <h2 className="section-title">1. Documentos obligatorios</h2>
+              <p className="text-sm text-muted-foreground">Cada uno va en su propia casilla.</p>
             </div>
             {required.map((spec) => (
               <SlotCard
@@ -290,11 +285,8 @@ export default function NewDealPage() {
 
           <section className="space-y-3">
             <div>
-              <h2 className="text-base font-semibold">Paso 2 · Otros archivos (opcionales)</h2>
-              <p className="text-sm text-muted-foreground">
-                Puede adjuntar cualquier documento adicional que considere útil para complementar la información y mejorar la calidad, precisión
-                y profundidad del análisis. No son obligatorios: si no tiene ninguno, continúe al paso 3.
-              </p>
+              <h2 className="section-title">2. Otros archivos (opcional)</h2>
+              <p className="text-sm text-muted-foreground">Teaser, avalúos, contratos… enriquecen el análisis, pero no son necesarios.</p>
             </div>
             {optional.map((spec) => (
               <SlotCard
@@ -311,8 +303,8 @@ export default function NewDealPage() {
             ))}
           </section>
 
-          <section className="space-y-4 rounded-lg border p-4">
-            <h2 className="text-base font-semibold">Paso 3 · Generar el análisis</h2>
+          <section className="space-y-4 rounded-xl border bg-card p-5 shadow-sm">
+            <h2 className="section-title">3. Generar el análisis</h2>
 
             {status?.ollama_available && (
               <div className="grid gap-2 sm:grid-cols-2">
@@ -341,7 +333,7 @@ export default function NewDealPage() {
               </div>
             )}
             {aiNote && (
-              <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
+              <p className="flex items-start gap-1.5 text-sm text-muted-foreground">
                 {status?.cloud_available || mode === "LOCAL_OLLAMA" ? (
                   <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                 ) : (
@@ -352,7 +344,7 @@ export default function NewDealPage() {
             )}
 
             <details className="text-sm">
-              <summary className="cursor-pointer text-xs font-medium text-muted-foreground">
+              <summary className="cursor-pointer text-sm font-medium text-muted-foreground">
                 Datos de la empresa (opcional: solo si el certificado no permite leerlos)
               </summary>
               <div className="mt-2 grid grid-cols-3 gap-2">
@@ -423,11 +415,10 @@ export default function NewDealPage() {
               {busy === "upload" ? "Enviando y validando los documentos…" : "Generar expediente"}
             </Button>
             {blockers.length > 0 ? (
-              <p className="text-center text-xs text-muted-foreground">Para continuar: {blockers.join(" · ")}.</p>
+              <p className="text-center text-sm text-muted-foreground">Para continuar: {blockers.join(" · ")}.</p>
             ) : (
-              <p className="text-center text-xs text-muted-foreground">
-                El análisis tarda normalmente entre 2 y 8 minutos. Verá el avance paso a paso y puede cerrar la pestaña: el resultado quedará en
-                «Operaciones» de este navegador.
+              <p className="text-center text-sm text-muted-foreground">
+                Tarda entre 3 y 10 minutos. Puede cerrar la pestaña: el resultado quedará en «Operaciones».
               </p>
             )}
           </section>

@@ -42,7 +42,7 @@ export function formatDays(value: number | null | undefined): string {
 
 export function shortDocName(name: string): string {
   const base = name.replace(/\.(pdf|xlsx|xlsm|csv)$/i, "");
-  return base.length > 26 ? `${base.slice(0, 24)}…` : base;
+  return base.length > 20 ? `${base.slice(0, 18)}…` : base;
 }
 
 export function shortPage(page: string): string {

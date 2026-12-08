@@ -13,6 +13,8 @@ Endpoints:
     GET  /api/jobs                        Procesamientos en curso o fallidos.
     POST /api/deals/{deal_id}/recalculate Toggles de ajustes/red flags y recálculo determinista instantáneo.
     POST /api/deals/{deal_id}/chat        Chat con el expediente (fuentes y escenarios).
+    DELETE /api/deals/{deal_id}           Elimina una operación (o un procesamiento fallido) de este navegador.
+    GET  /api/fx/trm                      TRM del día (solo para presentar cifras en USD).
 """
 
 from __future__ import annotations
@@ -70,7 +72,9 @@ from app.services.document_validation import (
 )
 from app.services.financial_engine import ENGINE_VERSION, apply_adjustment_overrides, recalculate_dossier
 from app.services.llm_client import LLMResolution, describe_model, ollama_models, pick_ollama_model, resolve_llm
+from app.services.fx import TrmCache
 from app.services.memo_renderer import render_memo
+from app.services.readable import readable
 
 MAX_TOTAL_UPLOAD_MB = 150
 LlmResolver = Callable[[str, Settings], LLMResolution]
@@ -111,7 +115,9 @@ class AccessCodeMiddleware(BaseHTTPMiddleware):
         return await call_next(request)
 
 
-def create_app(settings: Optional[Settings] = None, llm_resolver: Optional[LlmResolver] = None) -> FastAPI:
+def create_app(
+    settings: Optional[Settings] = None, llm_resolver: Optional[LlmResolver] = None, trm_cache: Optional[TrmCache] = None
+) -> FastAPI:
     settings = settings or Settings.from_env()
     app = FastAPI(title="Catalejo Deal Desk API", version=__version__)
     if settings.access_code:
@@ -128,6 +134,7 @@ def create_app(settings: Optional[Settings] = None, llm_resolver: Optional[LlmRe
     app.state.repo = DealRepository(settings.database_url)
     app.state.repo.fail_interrupted_jobs()
     app.state.llm_resolver = llm_resolver or resolve_llm
+    app.state.trm = trm_cache or TrmCache()
     # Pocos análisis simultáneos: los planes gratuitos de IA limitan tokens por minuto y el servidor es pequeño.
     job_slots = threading.BoundedSemaphore(settings.max_concurrent_jobs)
 
@@ -142,13 +149,22 @@ def create_app(settings: Optional[Settings] = None, llm_resolver: Optional[LlmRe
             raise HTTPException(status_code=404, detail=f"Operación {deal_id} no encontrada.")
         return record
 
+    def memo_for(dossier: DealDossier, result) -> str:
+        """Memo con cifras del motor, sin ids internos y con citas reparadas o marcadas «pendiente de verificar»."""
+        return readable(
+            render_memo(dossier.memo_markdown_template, result),
+            dossier.citation_index(),
+            dossier.ebitda_adjustments,
+            dossier.red_flags,
+        )
+
     def build_view(request: Request, record: DealRecord) -> DealView:
         dossier = repo(request).load_dossier(record)
         _, result = recalculate_dossier(dossier, load_benchmarks())
         return DealView(
             dossier=dossier,
             financials=result,
-            memo_markdown=render_memo(dossier.memo_markdown_template, result),
+            memo_markdown=memo_for(dossier, result),
             processing_log=json.loads(record.processing_log_json),
             requested_mode=record.requested_mode,
             mode_reason=record.mode_reason,
@@ -183,6 +199,10 @@ def create_app(settings: Optional[Settings] = None, llm_resolver: Optional[LlmRe
             ollama_available=local_model is not None,
             ollama_installed_models=installed or [],
         )
+
+    @app.get("/api/fx/trm")
+    def trm(request: Request) -> dict:
+        return request.app.state.trm.get()
 
     @app.get("/api/benchmarks")
     def benchmarks() -> dict:
@@ -609,10 +629,26 @@ def create_app(settings: Optional[Settings] = None, llm_resolver: Optional[LlmRe
             ebitda_adjustments=adjustments,
             red_flags=red_flags,
             financials=result,
-            memo_markdown=render_memo(updated.memo_markdown_template, result),
+            memo_markdown=memo_for(updated, result),
             computation_ms=round((time.perf_counter() - started) * 1000, 2),
             persisted=body.persist,
         )
+
+    @app.delete("/api/deals/{deal_id}")
+    def delete_deal(deal_id: str, request: Request) -> dict:
+        """Solo el navegador que creó la operación puede eliminarla (las operaciones sin dueño no se borran)."""
+        owner = _owner(request)
+        record = repo(request).get_record(deal_id)
+        job = repo(request).get_job(deal_id)
+        if record is None and job is None:
+            raise HTTPException(status_code=404, detail=f"Operación {deal_id} no encontrada.")
+        item_owner = record.owner_id if record is not None else job.owner_id  # type: ignore[union-attr]
+        if not owner or item_owner != owner:
+            raise HTTPException(status_code=403, detail="Solo puede eliminar las operaciones creadas desde este navegador.")
+        if job is not None and job.status in ("QUEUED", "RUNNING"):
+            raise HTTPException(status_code=409, detail="La operación aún se está procesando; espere a que termine para eliminarla.")
+        repo(request).delete(deal_id)
+        return {"deleted": deal_id}
 
     @app.post("/api/deals/{deal_id}/chat", response_model=ChatResponse)
     def chat(deal_id: str, body: ChatRequest, request: Request) -> ChatResponse:

@@ -228,6 +228,17 @@ class DealRepository:
             count += 1
         return count
 
+    def delete(self, deal_id: str) -> None:
+        """Elimina la operación y su procesamiento (si existen)."""
+        with Session(self.engine) as session:
+            for model in (DealRecord, DealJob):
+                item = session.get(model, deal_id)
+                if item is not None:
+                    session.delete(item)
+            session.commit()
+        with self._lock:
+            self._cache.pop(deal_id, None)
+
     def append_chat(self, deal_id: str, entries: list[dict]) -> None:
         with Session(self.engine) as session:
             record = session.get(DealRecord, deal_id)

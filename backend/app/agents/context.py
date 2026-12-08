@@ -11,7 +11,7 @@ from app.schemas.deal import SourceCitation, SourceDocument
 from app.schemas.financials import FinancialEngineResult
 from app.services.document_parser import UNIT_MULTIPLIERS
 from app.services.llm_client import StructuredLLM
-from app.services.memo_renderer import format_cop_millions, format_days, format_multiple, format_pct
+from app.services.memo_renderer import format_cop_millions, format_days, format_multiple, format_pct, gross_debt_to_ebitda_reported
 
 DOC_TYPE_PRIORITY = {
     "CHAMBER_OF_COMMERCE_CERT": 0,
@@ -349,6 +349,7 @@ def engine_summary(result: FinancialEngineResult) -> str:
             f"DPO {format_days(wc.dpo_days) or 'n/a'}; deuda financiera neta {format_cop_millions(lev.net_financial_debt_cop)}; "
             f"Deuda neta/EBITDA ajustado {format_multiple(lev.net_debt_to_ebitda_adjusted) or 'n/s'}; "
             f"Deuda neta/EBITDA reportado {format_multiple(lev.net_debt_to_ebitda_reported) or 'n/s'}; "
+            f"Deuda financiera bruta/EBITDA reportado {format_multiple(gross_debt_to_ebitda_reported(result, p)) or 'n/s'}; "
             f"balance {'cuadra' if bal.balance_check.is_balanced else 'DESCUADRADO por ' + str(format_cop_millions(bal.balance_check.difference_cop))}."
         )
     g = result.growth
@@ -363,10 +364,13 @@ def engine_summary(result: FinancialEngineResult) -> str:
     for metric, stats in v.sector_operating_benchmarks.items():
         lines.append(f"  - benchmark {metric}: P25 {stats.get('p25')}, mediana {stats.get('median')}, P75 {stats.get('p75')}")
     c = result.contingencies
-    lines.append(
-        f"- Contingencias no provisionadas (probables/posibles): {format_cop_millions(c.unprovisioned_probable_or_possible_cop)} "
-        f"= {format_pct(c.unprovisioned_pct_of_adjusted_ebitda) or 'n/a'} del EBITDA ajustado."
-    )
+    if c.proceeding_ids:
+        lines.append(
+            f"- Contingencias no provisionadas (probables/posibles): {format_cop_millions(c.unprovisioned_probable_or_possible_cop)} "
+            f"= {format_pct(c.unprovisioned_pct_of_adjusted_ebitda) or 'n/a'} del EBITDA ajustado."
+        )
+    else:
+        lines.append("- Contingencias: SIN INFORMACIÓN (no se identificaron procesos en los documentos; no equivale a cero verificado).")
     for w in result.warnings:
         lines.append(f"- ADVERTENCIA {w.code}: {w.message}")
     return "\n".join(lines)
@@ -380,7 +384,7 @@ def placeholder_catalog(result: FinancialEngineResult) -> str:
         "MARCADORES DISPONIBLES (periodos: " + periods + "):\n"
         "- {{metric:<revenue|revenue_growth_yoy_pct|gross_profit|gross_margin_pct|ebitda_reported|ebitda_reported_margin_pct|"
         "ebitda_adjusted|ebitda_adjusted_margin_pct|net_income|net_margin_pct|cash|total_assets|nwc|dso_days|dio_days|dpo_days|"
-        "gross_debt|net_debt|net_debt_to_ebitda_reported|net_debt_to_ebitda_adjusted>:<periodo>}}\n"
+        "gross_debt|net_debt|net_debt_to_ebitda_reported|net_debt_to_ebitda_adjusted|gross_debt_to_ebitda_reported>:<periodo>}}\n"
         "- {{growth:revenue_cagr_pct}}, {{growth:ebitda_adjusted_cagr_pct}}\n"
         f"- {{{{valuation:<{scenarios}>:<multiple|enterprise_value|net_debt|equity_value|implied_ev_revenue>}}}}, {{{{valuation:sector_label}}}}\n"
         "- {{bridge:<periodo>:<total_accepted|total_pending|total_rejected>}}\n"

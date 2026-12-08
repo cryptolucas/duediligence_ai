@@ -22,6 +22,12 @@ from app.schemas.financials import FinancialEngineResult
 from app.services.financial_engine import recalculate_dossier
 from app.services.llm_client import LLMError, StructuredLLM, schema_instructions
 from app.services.memo_renderer import CITATION_RE, format_cop_millions, format_multiple, format_pct, render_memo
+from app.services.readable import STATUS_ES, UNVERIFIED, humanize, repair_citations
+
+UNVERIFIED_NOTE = (
+    "\n\n> **Atención:** lo marcado como «pendiente de verificar» no tiene una fuente confirmada en el expediente. "
+    "Revíselo en el documento original antes de usarlo."
+)
 
 TOPIC_KEYWORDS: dict[str, tuple[str, ...]] = {
     "RELATED_PARTY_RENT": ("arriendo", "arrendamiento", "canon", "bodega", "alquiler"),
@@ -130,15 +136,15 @@ def rules_answer(dossier: DealDossier, base: FinancialEngineResult, benchmarks: 
             target = intent
             if adj.status == intent:
                 target = "REJECTED" if intent == "ACCEPTED" else "ACCEPTED"
-                notes.append(f"«{adj.title}» ya estaba en estado {adj.status}; se muestra el impacto de revertirlo.")
+                notes.append(f"«{adj.title}» ya estaba {STATUS_ES[adj.status]}; se muestra el impacto de revertirlo.")
             overrides[adj.id] = target
-        description = "; ".join(f"{a.title} → {overrides[a.id]}" for a in matches)
+        description = "; ".join(f"{a.title} → {STATUS_ES[overrides[a.id]]}" for a in matches)
         scenario, _ = _run_scenario(dossier, benchmarks, base, overrides, description)
         delta = scenario.after.ebitda_adjusted_cop - scenario.before.ebitda_adjusted_cop
         cites = " ".join(f"[[cite:{a.citation.citation_id}]]" for a in matches)
         answer = (
             f"**Escenario simulado con el motor determinista** ({len(matches)} ajuste(s) {cites}):\n\n"
-            + "\n".join(f"- {a.title} ({a.period}): {format_cop_millions(a.amount_cop)} → {overrides[a.id]}" for a in matches)
+            + "\n".join(f"- {a.title} ({a.period}): {format_cop_millions(a.amount_cop)} → {STATUS_ES[overrides[a.id]]}" for a in matches)
             + ("\n\n" + "\n".join(f"_{n}_" for n in notes) if notes else "")
             + f"\n\n{scenario_table(scenario.before, scenario.after)}\n\n"
             f"Variación del EBITDA ajustado {scenario.before.period}: **{format_cop_millions(delta)}**. "
@@ -192,10 +198,12 @@ def llm_answer(
 ) -> ChatResponse:
     index = dossier.citation_index()
     adjustments = "\n".join(
-        f"- id={a.id} | {a.period} | {a.status} | {a.category} | {a.title} | {format_cop_millions(a.amount_cop)}"
+        f"- id={a.id} | {a.period} | {a.status} | {a.category} | {a.title} | {format_cop_millions(a.amount_cop)} | cita {a.citation.citation_id}"
         for a in dossier.ebitda_adjustments
     )
-    flags = "\n".join(f"- {f.id} [{f.severity}/{f.status}] {f.title}" for f in dossier.red_flags)
+    flags = "\n".join(
+        f"- {f.id} [{f.severity}/{f.status}] {f.title} (citas: {', '.join(c.citation_id for c in f.citations)})" for f in dossier.red_flags
+    )
     past = "\n".join(f"{h.get('role')}: {str(h.get('content'))[:600]}" for h in list(history)[-6:])
     head = (
         f"EXPEDIENTE: {dossier.company_name} (NIT {dossier.nit}, CIIU {dossier.ciiu_code})\n\n{engine_summary(base)}\n\n"
@@ -213,11 +221,15 @@ def llm_answer(
     if overrides:
         titles = {a.id: a.title for a in dossier.ebitda_adjustments}
         scenario, render_against = _run_scenario(
-            dossier, benchmarks, base, overrides, "; ".join(f"{titles[k]} → {v}" for k, v in overrides.items())
+            dossier, benchmarks, base, overrides, "; ".join(f"{titles[k]} → {STATUS_ES[v]}" for k, v in overrides.items())
         )
         answer += f"\n\n**Recalculado por el motor determinista:**\n\n{scenario_table(scenario.before, scenario.after)}"
     answer = render_memo(answer, render_against)
-    answer = CITATION_RE.sub(lambda m: m.group(0) if m.group(1) in index else "⟦cita no verificada⟧", answer)
+    # Citas a ids de ajustes/red flags -> cita real; lo demás queda «pendiente de verificar» y se advierte.
+    answer, unverified = repair_citations(answer, set(index), dossier.ebitda_adjustments, dossier.red_flags)
+    answer = humanize(answer, dossier.ebitda_adjustments, dossier.red_flags)
+    if unverified or "(pendiente de verificar)" in answer:
+        answer += UNVERIFIED_NOTE
     return ChatResponse(answer_markdown=answer, citations=_resolve_citations(answer, index), scenario=scenario, mode="LLM")
 
 

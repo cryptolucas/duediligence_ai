@@ -16,21 +16,25 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="es" className={inter.variable}>
       <body className="min-h-screen font-sans">
-        <header className="sticky top-0 z-40 h-12 border-b bg-primary text-primary-foreground">
-          <div className="flex h-full items-center justify-between px-4">
-            <Link href="/" className="flex min-w-0 items-center gap-2 whitespace-nowrap text-sm font-semibold tracking-tight">
-              <Telescope className="h-5 w-5 shrink-0" aria-hidden />
-              Catalejo Deal Desk
+        <header className="sticky top-0 z-40 h-14 border-b bg-card/95 backdrop-blur print:hidden">
+          <div className="flex h-full items-center justify-between px-4 sm:px-6">
+            <Link href="/" className="flex min-w-0 items-center gap-2.5 whitespace-nowrap font-semibold tracking-tight">
+              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+                <Telescope className="h-[18px] w-[18px]" aria-hidden />
+              </span>
+              <span>
+                Catalejo <span className="hidden font-normal text-muted-foreground sm:inline">Deal Desk</span>
+              </span>
             </Link>
-            <nav className="flex shrink-0 items-center gap-4 whitespace-nowrap text-xs">
-              <Link href="/" className="hidden opacity-80 hover:opacity-100 sm:inline">
+            <nav className="flex shrink-0 items-center gap-2 whitespace-nowrap text-sm">
+              <Link href="/" className="hidden rounded-md px-3 py-2 font-medium text-muted-foreground hover:bg-muted hover:text-foreground sm:inline">
                 Operaciones
               </Link>
               <Link
                 href="/deals/new"
-                className="inline-flex items-center gap-1 rounded-md bg-white/10 px-2.5 py-1.5 font-medium hover:bg-white/20"
+                className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-2 font-medium text-primary-foreground hover:bg-primary/90"
               >
-                <Plus className="h-3.5 w-3.5" aria-hidden /> Nueva operación
+                <Plus className="h-4 w-4" aria-hidden /> Nueva operación
               </Link>
             </nav>
           </div>

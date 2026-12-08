@@ -215,7 +215,7 @@ def test_llm_mode_guards_against_hallucinations(demo_files):
     assert "Cliente en reorganización" in titles and "Fraude inventado" not in titles
     # Memo: cita inventada removida, marcador resuelto por el motor
     assert "cit_inventada" not in dossier.memo_markdown_template
-    assert "⟦cita no verificada⟧" in dossier.memo_markdown_template
+    assert "⟦pendiente de verificar⟧" in dossier.memo_markdown_template
     assert "COP 28.150 M" in render_memo(dossier.memo_markdown_template, result)
     assert_all_citations_literal(dossier)
     engine_entry = next(e for e in log if e["node"] == "node_deterministic_financial_engine")

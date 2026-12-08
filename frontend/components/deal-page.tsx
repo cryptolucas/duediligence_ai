@@ -3,11 +3,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { AlertTriangle, FileText, Loader2, ShieldAlert, SlidersHorizontal } from "lucide-react";
-import { api, ApiError } from "@/lib/api";
+import { AlertTriangle, FileSearch, FileText, LayoutDashboard, Loader2, MessageSquare, ShieldAlert, SlidersHorizontal } from "lucide-react";
+import { api, ApiError, type Trm } from "@/lib/api";
 import { buildCitationIndex } from "@/lib/citations";
 import type { DisplayUnit } from "@/lib/format";
 import type { DealView, JobStatus, RecalculateRequest, SourceCitation } from "@/lib/types";
+import { cn } from "@/lib/utils";
 import { ProcessingView } from "@/components/processing-view";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -17,9 +18,16 @@ import { EvidenceInspector } from "@/components/workspace/evidence-inspector";
 import { FinancialsTab } from "@/components/workspace/financials-tab";
 import { MemoTab } from "@/components/workspace/memo-tab";
 import { RedFlagsTab } from "@/components/workspace/redflags-tab";
-import { type InspectorState, WorkspaceContext, type WorkspaceContextValue } from "@/components/workspace/workspace-context";
+import { SummaryTab } from "@/components/workspace/summary-tab";
+import {
+  type InspectorState,
+  type SidePanel,
+  WorkspaceContext,
+  type WorkspaceContextValue,
+  type WorkspaceTab,
+} from "@/components/workspace/workspace-context";
 
-const DEFAULT_TRM = 4000;
+const FALLBACK_TRM = 4000;
 const POLL_MS = 1500;
 
 /**
@@ -38,15 +46,16 @@ export function DealPage() {
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [unit, setUnit] = useState<DisplayUnit>("COP_M");
-  const [trm, setTrm] = useState(DEFAULT_TRM);
-  const [inspector, setInspector] = useState<InspectorState | null>(null);
+  const [trm, setTrm] = useState(FALLBACK_TRM);
+  const [trmInfo, setTrmInfo] = useState<Trm | null>(null);
+  const [inspector, setInspectorState] = useState<InspectorState | null>(null);
   const [busy, setBusy] = useState(false);
   const [lastRecalcMs, setLastRecalcMs] = useState<number | null>(null);
   const [extraCitations, setExtraCitations] = useState<SourceCitation[]>([]);
-
+  const [tab, setTab] = useState<WorkspaceTab>("summary");
+  const [sidePanel, setSidePanel] = useState<SidePanel>("chat");
   const [job, setJob] = useState<JobStatus | null>(null);
 
-  // Si el deal sigue procesándose en segundo plano, se consulta su estado hasta que termine.
   useEffect(() => {
     const current = dealIdFromLocation();
     setId(current);
@@ -55,6 +64,18 @@ export function DealPage() {
     setError(current ? null : "El enlace de la operación no es válido.");
   }, [pathname]);
 
+  // TRM oficial del día para presentar en USD; si no responde, el analista la escribe.
+  useEffect(() => {
+    api
+      .trm()
+      .then((info) => {
+        setTrmInfo(info);
+        if (info.available && info.value) setTrm(Math.round(info.value * 100) / 100);
+      })
+      .catch(() => setTrmInfo(null));
+  }, []);
+
+  // Si el deal sigue procesándose en segundo plano, se consulta su estado hasta que termine.
   useEffect(() => {
     if (!id) return;
     const dealId = id;
@@ -85,10 +106,19 @@ export function DealPage() {
     };
   }, [id]);
 
+  useEffect(() => {
+    if (view) document.title = `${view.dossier.company_name} · Catalejo`;
+  }, [view]);
+
   const citationIndex = useMemo(
     () => (view ? buildCitationIndex(view.dossier, extraCitations) : new Map<string, SourceCitation>()),
     [view, extraCitations],
   );
+
+  const setInspector = useCallback((state: InspectorState | null) => {
+    setInspectorState(state);
+    if (state) setSidePanel("evidence");
+  }, []);
 
   const openCitations = useCallback(
     (refs: (string | SourceCitation)[], title?: string) => {
@@ -97,7 +127,7 @@ export function DealPage() {
         .filter((c): c is SourceCitation => Boolean(c));
       if (resolved.length) setInspector({ citations: resolved, index: 0, title });
     },
-    [citationIndex],
+    [citationIndex, setInspector],
   );
 
   const recalc = useCallback(
@@ -136,9 +166,9 @@ export function DealPage() {
 
   if (error) {
     return (
-      <main className="mx-auto max-w-xl px-4 py-16 text-center">
-        <AlertTriangle className="mx-auto mb-2 h-8 w-8 text-destructive" />
-        <p className="mb-4 text-sm">{error}</p>
+      <main className="mx-auto max-w-xl px-4 py-20 text-center">
+        <AlertTriangle className="mx-auto mb-3 h-9 w-9 text-destructive" />
+        <p className="mb-5">{error}</p>
         <Button asChild variant="outline">
           <Link href="/">Volver a operaciones</Link>
         </Button>
@@ -148,8 +178,8 @@ export function DealPage() {
   if (!view && job) return <ProcessingView job={job} />;
   if (!view) {
     return (
-      <main className="flex h-[calc(100vh-3rem)] items-center justify-center gap-2 text-sm text-muted-foreground">
-        <Loader2 className="h-4 w-4 animate-spin" /> Cargando expediente…
+      <main className="flex h-[calc(100vh-3.5rem)] items-center justify-center gap-2 text-muted-foreground">
+        <Loader2 className="h-5 w-5 animate-spin" /> Cargando expediente…
       </main>
     );
   }
@@ -159,6 +189,7 @@ export function DealPage() {
     citationIndex,
     unit,
     trm,
+    trmInfo,
     setUnit,
     setTrm,
     inspector,
@@ -168,32 +199,47 @@ export function DealPage() {
     busy,
     lastRecalcMs,
     registerCitations,
+    tab,
+    setTab,
+    sidePanel,
+    setSidePanel,
   };
   const activeFlags = view.dossier.red_flags.filter((f) => f.status === "ACTIVE").length;
 
   return (
     <WorkspaceContext.Provider value={ctx}>
-      <main className="grid lg:h-[calc(100vh-3rem)] lg:grid-cols-[3fr_2fr]">
-        <section className="min-h-0 overflow-y-auto border-r">
+      <main className="grid lg:h-[calc(100vh-3.5rem)] lg:grid-cols-[minmax(0,1fr)_minmax(340px,26rem)]">
+        <section className="min-h-0 overflow-y-auto">
           <DealHeader />
-          <div className="px-4 pb-10 pt-3">
+          <div className="mx-auto max-w-5xl px-4 pb-16 pt-4 sm:px-6">
             {actionError && (
-              <p className="mb-3 flex items-start gap-1.5 rounded-md bg-destructive/5 p-2 text-sm text-destructive">
+              <p className="mb-4 flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" /> {actionError}
               </p>
             )}
-            <Tabs defaultValue="memo">
-              <TabsList>
-                <TabsTrigger value="memo">
-                  <FileText /> Memo de Comité
-                </TabsTrigger>
-                <TabsTrigger value="financials">
-                  <SlidersHorizontal /> Financieros y sandbox de EBITDA
-                </TabsTrigger>
-                <TabsTrigger value="flags">
-                  <ShieldAlert /> Red flags ({activeFlags}) e info faltante
-                </TabsTrigger>
-              </TabsList>
+            <Tabs value={tab} onValueChange={(v) => setTab(v as WorkspaceTab)}>
+              <div className="-mx-1 overflow-x-auto px-1 pb-1">
+                <TabsList>
+                  <TabsTrigger value="summary">
+                    <LayoutDashboard /> Resumen
+                  </TabsTrigger>
+                  <TabsTrigger value="memo">
+                    <FileText /> Memo
+                  </TabsTrigger>
+                  <TabsTrigger value="financials">
+                    <SlidersHorizontal /> Financieros
+                  </TabsTrigger>
+                  <TabsTrigger value="flags">
+                    <ShieldAlert /> Riesgos
+                    {activeFlags > 0 && (
+                      <span className="ml-0.5 rounded-full bg-destructive/10 px-1.5 text-xs font-semibold text-destructive">{activeFlags}</span>
+                    )}
+                  </TabsTrigger>
+                </TabsList>
+              </div>
+              <TabsContent value="summary">
+                <SummaryTab />
+              </TabsContent>
               <TabsContent value="memo">
                 <MemoTab />
               </TabsContent>
@@ -206,12 +252,35 @@ export function DealPage() {
             </Tabs>
           </div>
         </section>
-        <aside className="flex min-h-0 flex-col bg-muted/30 max-lg:h-[90vh]">
-          <div className="min-h-0 flex-1 border-b">
-            <EvidenceInspector />
+        <aside className="flex min-h-0 flex-col border-l bg-card max-lg:h-[85vh] max-lg:border-t print:hidden">
+          <div className="flex gap-1 border-b p-2" role="tablist" aria-label="Panel lateral">
+            {(
+              [
+                { id: "chat", icon: MessageSquare, label: "Chat" },
+                { id: "evidence", icon: FileSearch, label: "Evidencia" },
+              ] as const
+            ).map((item) => (
+              <button
+                key={item.id}
+                role="tab"
+                aria-selected={sidePanel === item.id}
+                onClick={() => setSidePanel(item.id)}
+                className={cn(
+                  "flex flex-1 items-center justify-center gap-2 rounded-md px-3 py-2 text-sm font-medium transition-colors",
+                  sidePanel === item.id ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted",
+                )}
+              >
+                <item.icon className="h-4 w-4" /> {item.label}
+                {item.id === "evidence" && inspector && sidePanel !== "evidence" && <span className="h-2 w-2 rounded-full bg-amber-500" />}
+              </button>
+            ))}
           </div>
-          <div className="min-h-0 flex-1">
+          {/* Ambos paneles quedan montados para no perder la conversación ni la página abierta al alternar. */}
+          <div className={cn("min-h-0 flex-1", sidePanel !== "chat" && "hidden")}>
             <ChatPanel />
+          </div>
+          <div className={cn("min-h-0 flex-1", sidePanel !== "evidence" && "hidden")}>
+            <EvidenceInspector />
           </div>
         </aside>
       </main>

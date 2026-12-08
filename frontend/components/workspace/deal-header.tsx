@@ -1,109 +1,123 @@
 "use client";
 
-import { CheckCircle2, History, Loader2, TriangleAlert } from "lucide-react";
-import { formatMultiple, formatPct, MODE_LABEL, moneyWithUnit } from "@/lib/format";
+import { useEffect, useState } from "react";
+import { CheckCircle2, History, Loader2, RotateCcw, TriangleAlert } from "lucide-react";
+import { MODE_LABEL } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { MemoExport } from "./memo-export";
 import { useWorkspace } from "./workspace-context";
 
-function Kpi({ label, value, sub, tone }: { label: string; value: string; sub?: string; tone?: "warn" | "bad" }) {
+const trmFormat = new Intl.NumberFormat("es-CO", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+/** TRM editable como texto (sin flechas de incremento). Acepta 3.950,25 o 3950.25. */
+function TrmField() {
+  const { trm, setTrm, trmInfo } = useWorkspace();
+  const [text, setText] = useState(trmFormat.format(trm));
+  useEffect(() => setText(trmFormat.format(trm)), [trm]);
+  const official = trmInfo?.available && trmInfo.value ? trmInfo.value : null;
+  const isOfficial = official !== null && Math.abs(official - trm) < 0.01;
+  const officialDate = trmInfo?.date
+    ? new Date(`${trmInfo.date}T12:00:00`).toLocaleDateString("es-CO", { day: "numeric", month: "short", year: "numeric" })
+    : "";
+
+  function commit() {
+    const normalized = text.replace(/\s/g, "").replace(/\.(?=\d{3}(\D|$))/g, "").replace(",", ".");
+    const value = Number(normalized);
+    if (Number.isFinite(value) && value >= 100) setTrm(Math.round(value * 100) / 100);
+    else setText(trmFormat.format(trm));
+  }
+
   return (
-    <div className="min-w-0 rounded-md border bg-card px-3 py-2">
-      <div className="truncate text-[11px] text-muted-foreground">{label}</div>
-      <div className={cn("truncate text-base font-semibold tabular-nums", tone === "bad" && "text-destructive", tone === "warn" && "text-warning")}>
-        {value}
-      </div>
-      {sub && <div className="truncate text-[11px] text-muted-foreground">{sub}</div>}
+    <div className="flex items-center gap-2 text-sm">
+      <label htmlFor="trm" className="font-medium text-muted-foreground">
+        TRM
+      </label>
+      <Input
+        id="trm"
+        type="text"
+        inputMode="decimal"
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+        className="h-9 w-28 tabular-nums"
+        aria-describedby="trm-source"
+      />
+      <span id="trm-source" className="hidden text-xs text-muted-foreground xl:inline">
+        {isOfficial ? `Oficial · ${officialDate}` : official ? "Manual" : "Supuesta (sin conexión a la TRM oficial)"}
+      </span>
+      {official && !isOfficial && (
+        <Button variant="ghost" size="sm" onClick={() => setTrm(official)} title={`Usar la TRM oficial (${officialDate})`}>
+          <RotateCcw /> Oficial
+        </Button>
+      )}
     </div>
   );
 }
 
 export function DealHeader() {
-  const { view, unit, setUnit, trm, setTrm, busy, lastRecalcMs } = useWorkspace();
+  const { view, unit, setUnit, busy } = useWorkspace();
   const { dossier, financials: f } = view;
-  const last = f.income_statement[f.income_statement.length - 1];
-  const lev = f.leverage[f.leverage.length - 1];
-  const base = f.valuation.scenarios.find((s) => s.scenario === "BASE");
   const unbalanced = f.balance_sheet.filter((b) => !b.balance_check.is_balanced);
-  const contingencyPct = f.contingencies.unprovisioned_pct_of_adjusted_ebitda;
 
   return (
-    <div className="space-y-3 border-b bg-card/60 px-4 py-3">
-      <div className="flex flex-wrap items-start justify-between gap-3">
+    <div className="border-b bg-card">
+      <div className="mx-auto flex max-w-5xl flex-wrap items-start justify-between gap-4 px-4 py-5 sm:px-6">
         <div className="min-w-0">
-          <h1 className="truncate text-lg font-semibold tracking-tight">{dossier.company_name}</h1>
-          <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+          <h1 className="text-2xl font-semibold tracking-tight">{dossier.company_name}</h1>
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm text-muted-foreground">
             <span>NIT {dossier.nit}</span>
+            <span aria-hidden>·</span>
             <span>CIIU {dossier.ciiu_code}</span>
-            <span>{dossier.city}</span>
+            {dossier.city && (
+              <>
+                <span aria-hidden>·</span>
+                <span>{dossier.city}</span>
+              </>
+            )}
             <Badge variant="muted">{MODE_LABEL[dossier.llm_mode]}</Badge>
             {unbalanced.length === 0 ? (
-              <span className="inline-flex items-center gap-1 text-positive">
-                <CheckCircle2 className="h-3.5 w-3.5" /> Activo = Pasivo + Patrimonio ({f.periods.join(", ")})
+              <span className="inline-flex items-center gap-1 text-positive" title="Activo = Pasivo + Patrimonio en todos los periodos">
+                <CheckCircle2 className="h-4 w-4" /> Balances cuadrados ({f.periods.join(", ")})
               </span>
             ) : (
               <span className="inline-flex items-center gap-1 text-destructive">
-                <TriangleAlert className="h-3.5 w-3.5" /> Descuadre en {unbalanced.map((b) => b.period).join(", ")}
+                <TriangleAlert className="h-4 w-4" /> Descuadre en {unbalanced.map((b) => b.period).join(", ")}
+              </span>
+            )}
+            {busy && (
+              <span className="inline-flex items-center gap-1">
+                <Loader2 className="h-4 w-4 animate-spin" /> Recalculando…
               </span>
             )}
           </div>
         </div>
-        <div className="flex items-center gap-2">
-          <div className="flex rounded-md border bg-card p-0.5 text-xs" role="group" aria-label="Unidades">
-            {(["COP_M", "USD"] as const).map((u) => (
-              <button
-                key={u}
-                onClick={() => setUnit(u)}
-                className={cn("rounded px-2 py-1 font-medium", unit === u ? "bg-primary text-primary-foreground" : "text-muted-foreground")}
-              >
-                {u === "COP_M" ? "COP Millones" : "USD"}
-              </button>
-            ))}
-          </div>
-          {unit === "USD" && (
-            <label className="flex items-center gap-1 text-xs text-muted-foreground" title="Tasa de cambio supuesta para presentación">
-              TRM
-              <Input
-                type="number"
-                min={1}
-                value={trm}
-                onChange={(e) => setTrm(Math.max(1, Number(e.target.value) || 1))}
-                className="h-7 w-24 text-xs"
-              />
-            </label>
-          )}
+        <div className="flex flex-wrap items-center gap-2">
+          <MemoExport />
           <ProcessingLogDialog />
         </div>
       </div>
-
-      <div className="grid grid-cols-2 gap-2 md:grid-cols-3">
-        <Kpi label={`Ingresos ${last.period}`} value={moneyWithUnit(last.revenue.value_cop, unit, trm)} sub={`YoY ${formatPct(last.revenue_growth_yoy_pct)}`} />
-        <Kpi
-          label={`EBITDA ajustado ${last.period}`}
-          value={moneyWithUnit(last.ebitda_adjusted_cop, unit, trm)}
-          sub={`Margen ${formatPct(last.ebitda_adjusted_margin_pct)} · reportado ${moneyWithUnit(last.ebitda_reported_cop, unit, trm)}`}
-        />
-        <Kpi
-          label="Deuda neta / EBITDA aj."
-          value={formatMultiple(lev.net_debt_to_ebitda_adjusted)}
-          sub={`Deuda neta ${moneyWithUnit(lev.net_financial_debt_cop, unit, trm)}`}
-        />
-        <Kpi label="Enterprise Value (base)" value={base ? moneyWithUnit(base.enterprise_value_cop, unit, trm) : "n/d"} sub={base ? `${formatMultiple(base.ev_ebitda_multiple)} EV/EBITDA` : f.valuation.message ?? ""} />
-        <Kpi label="Equity Value (base)" value={base ? moneyWithUnit(base.equity_value_cop, unit, trm) : "n/d"} sub={f.valuation.sector_label ?? "Sin benchmark"} />
-        <Kpi
-          label="Contingencias sin provisión"
-          value={moneyWithUnit(f.contingencies.unprovisioned_probable_or_possible_cop, unit, trm)}
-          sub={`${formatPct(contingencyPct)} del EBITDA aj.`}
-          tone={contingencyPct !== null && contingencyPct >= 25 ? "bad" : contingencyPct ? "warn" : undefined}
-        />
-      </div>
-      <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-        {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <span className="h-1.5 w-1.5 rounded-full bg-positive" />}
-        Motor determinista v{f.engine_version} · {f.llm_calls} llamadas a LLM en cálculos
-        {lastRecalcMs !== null && ` · último recálculo ${lastRecalcMs.toFixed(0)} ms`}
+      <div className="mx-auto -mt-1 flex max-w-5xl flex-wrap items-center gap-3 px-4 pb-4 sm:px-6">
+        <div className="flex rounded-lg border bg-muted/50 p-0.5 text-sm" role="group" aria-label="Moneda de presentación">
+          {(["COP_M", "USD"] as const).map((u) => (
+            <button
+              key={u}
+              onClick={() => setUnit(u)}
+              aria-pressed={unit === u}
+              className={cn(
+                "rounded-md px-3 py-1.5 font-medium transition-colors",
+                unit === u ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {u === "COP_M" ? "COP millones" : "USD millones"}
+            </button>
+          ))}
+        </div>
+        {unit === "USD" && <TrmField />}
       </div>
     </div>
   );
@@ -111,31 +125,35 @@ export function DealHeader() {
 
 function ProcessingLogDialog() {
   const { view } = useWorkspace();
+  const f = view.financials;
   return (
     <Dialog>
       <DialogTrigger asChild>
-        <Button variant="outline" size="sm">
+        <Button variant="outline">
           <History /> Bitácora
         </Button>
       </DialogTrigger>
-      <DialogContent className="max-w-2xl">
+      <DialogContent className="max-h-[85vh] max-w-2xl overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>Bitácora del grafo de agentes</DialogTitle>
-          <DialogDescription>{view.mode_reason}</DialogDescription>
+          <DialogTitle>Bitácora del análisis</DialogTitle>
+          <DialogDescription>
+            {view.mode_reason} Motor determinista v{f.engine_version} · {f.llm_calls} llamadas a IA en los cálculos (todas las cifras las
+            calcula el motor).
+          </DialogDescription>
         </DialogHeader>
         <ol className="space-y-2 text-sm">
           {view.processing_log.map((entry, i) => (
-            <li key={i} className="rounded-md border p-2">
+            <li key={i} className="rounded-lg border p-3">
               <div className="flex flex-wrap items-center gap-2">
-                <code className="text-xs font-semibold">{entry.node}</code>
+                <span className="font-semibold">{entry.node.replace(/^node_/, "").replace(/_/g, " ")}</span>
                 <Badge variant="muted">{entry.mode}</Badge>
                 <span className="text-xs text-muted-foreground">
-                  {entry.duration_ms} ms · {entry.llm_calls} llamadas LLM
+                  {(entry.duration_ms / 1000).toFixed(1)} s · {entry.llm_calls} llamadas a IA
                 </span>
               </div>
-              <p className="mt-1 text-xs">{entry.message}</p>
+              <p className="mt-1">{entry.message}</p>
               {entry.notes && entry.notes.length > 0 && (
-                <ul className="mt-1 list-disc pl-4 text-xs text-muted-foreground">
+                <ul className="mt-1 list-disc pl-4 text-muted-foreground">
                   {entry.notes.map((n, j) => (
                     <li key={j}>{n}</li>
                   ))}

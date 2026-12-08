@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useContext } from "react";
+import type { Trm } from "@/lib/api";
 import type { DisplayUnit } from "@/lib/format";
 import type { DealView, RecalculateRequest, SourceCitation } from "@/lib/types";
 
@@ -10,11 +11,16 @@ export interface InspectorState {
   title?: string;
 }
 
+export type WorkspaceTab = "summary" | "memo" | "financials" | "flags";
+export type SidePanel = "chat" | "evidence";
+
 export interface WorkspaceContextValue {
   view: DealView;
   citationIndex: Map<string, SourceCitation>;
   unit: DisplayUnit;
   trm: number;
+  /** TRM oficial del día (si se pudo consultar). */
+  trmInfo: Trm | null;
   setUnit: (u: DisplayUnit) => void;
   setTrm: (t: number) => void;
   inspector: InspectorState | null;
@@ -25,6 +31,10 @@ export interface WorkspaceContextValue {
   busy: boolean;
   lastRecalcMs: number | null;
   registerCitations: (citations: SourceCitation[]) => void;
+  tab: WorkspaceTab;
+  setTab: (t: WorkspaceTab) => void;
+  sidePanel: SidePanel;
+  setSidePanel: (p: SidePanel) => void;
 }
 
 export const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);

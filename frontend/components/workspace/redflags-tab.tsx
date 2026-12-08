@@ -10,22 +10,31 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/input";
+import { Segmented } from "@/components/ui/segmented";
 import { CitationBadge } from "./citation-badge";
 import { useWorkspace } from "./workspace-context";
 
 const SEVERITY_VARIANT = { CRITICAL_DEALBREAKER: "critical", HIGH: "high", MEDIUM: "medium" } as const;
 const SEVERITY_BORDER = { CRITICAL_DEALBREAKER: "border-l-destructive", HIGH: "border-l-orange-500", MEDIUM: "border-l-amber-400" } as const;
 
+const COVENANT_RE = /covenant|deuda financiera\s*\/\s*ebitda|cl[áa]usula de aceleraci/i;
+
 function RedFlagCard({ flag }: { flag: RedFlagItem }) {
   const { recalc, busy } = useWorkspace();
   const dismissed = flag.status === "DISMISSED";
+  const covenant = COVENANT_RE.test(`${flag.title} ${flag.challenge_by_skeptic}`);
   return (
     <Card className={cn("border-l-4", SEVERITY_BORDER[flag.severity], dismissed && "opacity-60")}>
-      <CardContent className="space-y-2 p-4">
+      <CardContent className="space-y-3 p-5">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
             <Badge variant={SEVERITY_VARIANT[flag.severity]}>{SEVERITY_LABEL[flag.severity]}</Badge>
             <Badge variant="outline">{DOMAIN_LABEL[flag.domain]}</Badge>
+            {covenant && (
+              <Badge variant="medium" title="La métrica interna es una aproximación: confirme la fórmula exacta en el contrato de crédito.">
+                Por validar con el contrato
+              </Badge>
+            )}
             {dismissed && <Badge variant="muted">Descartada por el analista</Badge>}
           </div>
           <Button
@@ -37,17 +46,19 @@ function RedFlagCard({ flag }: { flag: RedFlagItem }) {
             {dismissed ? <Eye /> : <EyeOff />} {dismissed ? "Reactivar" : "Descartar"}
           </Button>
         </div>
-        <h3 className={cn("text-sm font-semibold", dismissed && "line-through")}>{flag.title}</h3>
-        <p className="text-sm leading-relaxed">
-          <span className="font-medium text-destructive">Escéptico: </span>
-          {flag.challenge_by_skeptic}
-        </p>
-        <p className="rounded-md bg-muted/70 p-2 text-sm">
-          <span className="font-medium">Pregunta al empresario: </span>
+        <h3 className={cn("text-base font-semibold leading-snug", dismissed && "line-through")}>{flag.title}</h3>
+        <p className="leading-relaxed">{flag.challenge_by_skeptic}</p>
+        {covenant && (
+          <p className="text-sm text-muted-foreground">
+            El indicador del motor se calcula con su propia definición; el incumplimiento solo se confirma con la fórmula del contrato.
+          </p>
+        )}
+        <p className="rounded-lg bg-muted/70 px-3 py-2.5 text-sm">
+          <span className="font-medium">Pregunta para el empresario: </span>
           {flag.mitigation_question}
         </p>
         <div className="flex flex-wrap items-center gap-1">
-          <span className="text-xs text-muted-foreground">Evidencia:</span>
+          <span className="text-sm text-muted-foreground">Fuentes:</span>
           {flag.citations.map((c) => (
             <CitationBadge key={c.citation_id} citation={c} />
           ))}
@@ -119,13 +130,13 @@ function MissingInfoSection() {
             setOpen(true);
           }}
         >
-          <ClipboardCopy /> Copiar solicitud para el empresario ({chosen.length})
+          <ClipboardCopy /> Preparar solicitud ({chosen.length})
         </Button>
       </CardHeader>
       <CardContent>
-        <ul className="divide-y rounded-md border">
+        <ul className="divide-y rounded-lg border">
           {items.map((item) => (
-            <li key={item.id} className="flex items-start gap-3 p-3">
+            <li key={item.id} className="flex items-start gap-3 p-4">
               <input
                 type="checkbox"
                 className="mt-1 h-4 w-4 accent-[hsl(var(--primary))]"
@@ -138,10 +149,10 @@ function MissingInfoSection() {
                   <Badge variant={item.priority === "MUST_HAVE_FOR_IC" ? "high" : "muted"}>
                     {item.priority === "MUST_HAVE_FOR_IC" ? "Imprescindible para Comité" : "Deseable"}
                   </Badge>
-                  <span className="text-xs text-muted-foreground">{item.category}</span>
+                  <span className="text-sm text-muted-foreground">{item.category}</span>
                 </div>
-                <p className="text-sm font-medium">{item.requested_document_or_clarification}</p>
-                <p className="text-xs text-muted-foreground">{item.why_it_matters_plain_spanish}</p>
+                <p className="font-medium">{item.requested_document_or_clarification}</p>
+                <p className="text-sm text-muted-foreground">{item.why_it_matters_plain_spanish}</p>
               </div>
             </li>
           ))}
@@ -178,9 +189,9 @@ function MissingInfoSection() {
 function FactRow({ fact }: { fact: CitedFact }) {
   return (
     <div className="flex flex-wrap items-baseline justify-between gap-2 border-b py-1.5 last:border-0">
-      <span className="text-xs text-muted-foreground">{fact.label}</span>
+      <span className="text-sm text-muted-foreground">{fact.label}</span>
       <span className="flex flex-wrap items-center justify-end gap-1 text-right text-sm">
-        {fact.status === "MISSING_DATA" ? <Badge variant="medium">MISSING_DATA</Badge> : fact.value}
+        {fact.status === "MISSING_DATA" ? <Badge variant="medium">Sin dato</Badge> : fact.value}
         {fact.status === "UNVERIFIED" && <Badge variant="muted">No verificado</Badge>}
         {fact.citation && <CitationBadge citation={fact.citation} />}
       </span>
@@ -207,9 +218,9 @@ function CorporateProfileSection() {
         </div>
         <div className="space-y-3">
           <div>
-            <h4 className="mb-1 text-xs font-semibold">Composición accionaria</h4>
+            <h4 className="mb-1 text-sm font-semibold">Composición accionaria</h4>
             {p.shareholders.length === 0 ? (
-              <Badge variant="medium">MISSING_DATA</Badge>
+              <Badge variant="medium">Sin dato</Badge>
             ) : (
               <ul className="space-y-1 text-sm">
                 {p.shareholders.map((s) => (
@@ -226,8 +237,8 @@ function CorporateProfileSection() {
             )}
           </div>
           <div>
-            <h4 className="mb-1 text-xs font-semibold">Límites estatutarios</h4>
-            <ul className="space-y-1 text-xs">
+            <h4 className="mb-1 text-sm font-semibold">Límites estatutarios</h4>
+            <ul className="space-y-1 text-sm">
               {p.statutory_limits.length === 0 && <li className="text-muted-foreground">Sin información.</li>}
               {p.statutory_limits.map((l) => (
                 <li key={l.label}>
@@ -237,9 +248,13 @@ function CorporateProfileSection() {
             </ul>
           </div>
           <div>
-            <h4 className="mb-1 text-xs font-semibold">Litigios y contingencias</h4>
-            <ul className="space-y-1.5 text-xs">
-              {p.legal_proceedings.length === 0 && <li className="text-muted-foreground">No se identificaron procesos.</li>}
+            <h4 className="mb-1 text-sm font-semibold">Litigios y contingencias</h4>
+            <ul className="space-y-1.5 text-sm">
+              {p.legal_proceedings.length === 0 && (
+                <li className="rounded-md border border-amber-300 bg-amber-50 p-2 text-amber-900">
+                  Sin información: los documentos no mencionan procesos. No equivale a «cero contingencias»; confírmelo con el empresario.
+                </li>
+              )}
               {p.legal_proceedings.map((l) => (
                 <li key={l.id} className="rounded-md border p-2">
                   <div className="flex flex-wrap items-center gap-1">
@@ -262,26 +277,46 @@ function CorporateProfileSection() {
   );
 }
 
+const SEVERITY_ORDER = { CRITICAL_DEALBREAKER: 0, HIGH: 1, MEDIUM: 2 } as const;
+type Section = "flags" | "missing" | "profile";
+
 export function RedFlagsTab() {
   const { view } = useWorkspace();
+  const [section, setSection] = useState<Section>("flags");
   const flags = view.dossier.red_flags;
-  const active = flags.filter((f) => f.status === "ACTIVE");
+  const bySeverity = (a: RedFlagItem, b: RedFlagItem) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity];
+  const active = flags.filter((f) => f.status === "ACTIVE").sort(bySeverity);
   const dismissed = flags.filter((f) => f.status === "DISMISSED");
+  const mustHave = view.dossier.missing_info.filter((m) => m.priority === "MUST_HAVE_FOR_IC").length;
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-2 text-sm">
-        <ShieldAlert className="h-4 w-4 text-destructive" />
-        <span className="font-medium">{active.length} red flags activas</span>
-        {dismissed.length > 0 && <span className="text-muted-foreground">· {dismissed.length} descartadas</span>}
-      </div>
-      {flags.length === 0 && <p className="text-sm text-muted-foreground">El agente escéptico no levantó red flags.</p>}
-      <div className="space-y-3">
-        {[...active, ...dismissed].map((f) => (
-          <RedFlagCard key={f.id} flag={f} />
-        ))}
-      </div>
-      <MissingInfoSection />
-      <CorporateProfileSection />
+      <Segmented
+        ariaLabel="Secciones de riesgos"
+        value={section}
+        onChange={setSection}
+        options={[
+          { id: "flags", label: "Red flags", count: active.length },
+          { id: "missing", label: "Información faltante", count: mustHave },
+          { id: "profile", label: "Perfil societario y litigios" },
+        ]}
+      />
+      {section === "flags" && (
+        <>
+          <div className="flex items-center gap-2 text-sm">
+            <ShieldAlert className="h-4 w-4 text-destructive" />
+            <span className="font-medium">{active.length} activas</span>
+            {dismissed.length > 0 && <span className="text-muted-foreground">· {dismissed.length} descartadas por el analista</span>}
+          </div>
+          {flags.length === 0 && <p className="text-muted-foreground">El agente escéptico no levantó red flags.</p>}
+          <div className="space-y-3">
+            {[...active, ...dismissed].map((f) => (
+              <RedFlagCard key={f.id} flag={f} />
+            ))}
+          </div>
+        </>
+      )}
+      {section === "missing" && <MissingInfoSection />}
+      {section === "profile" && <CorporateProfileSection />}
     </div>
   );
 }

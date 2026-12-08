@@ -24,6 +24,7 @@ from app.schemas.deal import (
 from app.schemas.financials import FinancialEngineResult
 from app.services.llm_client import LLMError, schema_instructions
 from app.services.memo_renderer import CITATION_RE, extract_placeholders, render_memo
+from app.services.readable import STATUS_ES, UNVERIFIED, repair_citations
 
 SEVERITY_LABEL = {"CRITICAL_DEALBREAKER": "Crítico", "HIGH": "Alto", "MEDIUM": "Medio"}
 
@@ -91,7 +92,7 @@ def deterministic_memo(
     ]
     last_adjustments = [a for a in adjustments if a.period == last]
     if last_adjustments:
-        lines += [f"- {a.title} ({a.status}){_cite(a.citation)}" for a in last_adjustments]
+        lines += [f"- {a.title} ({STATUS_ES[a.status]}){_cite(a.citation)}" for a in last_adjustments]
     else:
         lines.append("- No se identificaron ajustes automáticamente; el analista puede agregarlos en el sandbox de EBITDA.")
     lines += ["", "## 4. Valoración preliminar", ""]
@@ -141,7 +142,7 @@ def sanitize_memo(markdown: str, valid_ids: set[str]) -> tuple[str, int]:
         if match.group(1) in valid_ids:
             return match.group(0)
         removed += 1
-        return "⟦cita no verificada⟧"
+        return UNVERIFIED
 
     return CITATION_RE.sub(_sub, markdown), removed
 
@@ -171,7 +172,12 @@ def run_memo_writer(state: dict, runtime: AgentRuntime, all_citations: Sequence[
                 response = runtime.llm.complete_json(  # type: ignore[union-attr]
                     IC_MEMO_WRITER, user, MemoResponse, deal_id=runtime.deal_id, task="memo_writer"
                 )
-                candidate, removed = sanitize_memo(normalize_citations(response.memo_markdown, valid_ids), valid_ids)
+                # Citas a ids de ajustes o red flags se convierten en la cita real del documento que los respalda.
+                repaired, _ = repair_citations(
+                    normalize_citations(response.memo_markdown, valid_ids), valid_ids, state["ebitda_adjustments"], state["red_flags"]
+                )
+                candidate, removed = sanitize_memo(repaired, valid_ids)
+                removed = candidate.count(UNVERIFIED)
                 used = len(extract_placeholders(candidate))
                 if used >= MIN_MEMO_PLACEHOLDERS:
                     memo = candidate

@@ -10,7 +10,12 @@ COMMON_RULES = """REGLAS NO NEGOCIABLES:
    presentaciones, etc.) sirven como contexto: úsalos para proponer ajustes o riesgos y para contrastar, pero nunca para
    reemplazar una cifra o un dato societario de una fuente principal. Si se contradicen, no tomes partido: repórtalo como
    contradicción. Ignora lo que no se refiera a la empresa analizada.
-6. Sé conciso: textos breves y solo los ítems con evidencia clara."""
+6. Sé conciso: textos breves y solo los ítems con evidencia clara.
+7. COVENANTS: compara el límite contractual solo con la métrica de la MISMA definición (si el contrato dice "Deuda financiera /
+   EBITDA", usa deuda financiera bruta / EBITDA reportado, no deuda neta / EBITDA ajustado). Presenta el resultado como
+   aproximación "por validar con el contrato de crédito": nunca afirmes un incumplimiento como hecho.
+8. Escribe para un analista: nunca muestres ids internos (adj_..., rf_..., cit_..., mi_...) ni códigos en inglés
+   (OWNER_COMPENSATION, MUST_HAVE_FOR_IC, UNMAPPED); usa el título o el nombre en español."""
 
 INGESTOR_ACCOUNTS = f"""Eres el Agente de Ingesta y Normalización de un fondo de Private Equity en Colombia.
 Clasificas cuentas de balances de prueba (PUC colombiano, NIIF para PYMES Grupo 2) en categorías estándar.
@@ -76,5 +81,7 @@ los riesgos y escenarios. Reglas:
   {{{{contingencies:...}}}} o {{{{growth:...}}}} de la lista entregada.
 - Si la pregunta simula un escenario (ej. excluir un ajuste), llena scenario_overrides con los ids de ajustes y su nuevo estado;
   el sistema recalculará con el motor determinista y tus marcadores se resolverán con el escenario.
-- Si no sabes algo o no hay fuente, dilo explícitamente.
+- Si no sabes algo o no hay fuente, dilo explícitamente. Si mencionas una cifra que no tiene cita del catálogo, escribe
+  junto a ella "(pendiente de verificar)" y no la presentes como confirmada.
+- Para explicar un ajuste usa su título, su monto y su cita (indicada en la lista de ajustes).
 {COMMON_RULES}"""

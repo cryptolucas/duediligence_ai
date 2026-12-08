@@ -58,7 +58,7 @@ function FileRow({
   return (
     <li
       className={cn(
-        "rounded-md border px-3 py-2 text-sm",
+        "rounded-lg border px-3 py-2.5 text-sm",
         status === "error" && "border-destructive/50 bg-destructive/5",
         status === "warning" && "border-amber-300 bg-amber-50/60",
       )}
@@ -73,7 +73,7 @@ function FileRow({
           <X className="h-3.5 w-3.5" />
         </button>
       </div>
-      <div className="mt-1 flex items-start gap-1.5 text-xs">
+      <div className="mt-1 flex items-start gap-1.5 text-sm">
         {status === "validating" && (
           <>
             <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-primary" />
@@ -104,7 +104,7 @@ function FileRow({
         )}
       </div>
       {v && v.issues.length > 0 && (
-        <ul className="mt-1.5 space-y-1 pl-5 text-xs">
+        <ul className="mt-1.5 space-y-1 pl-5 text-sm">
           {v.issues.map((issue, i) => (
             <li key={i} className="list-disc">
               <span className={issue.level === "error" ? "text-destructive" : "text-amber-900"}>{issue.message}</span>
@@ -166,7 +166,7 @@ export function SlotCard({
   return (
     <section
       className={cn(
-        "rounded-lg border bg-card p-4 shadow-sm",
+        "rounded-xl border bg-card p-5 shadow-sm",
         spec.required && state === "ready" && "border-emerald-300",
         state === "error" && "border-destructive/50",
       )}
@@ -181,15 +181,19 @@ export function SlotCard({
         >
           {spec.required ? spec.number : "+"}
         </span>
-        <h3 id={`slot-${spec.id}`} className="text-sm font-semibold">
+        <h3 id={`slot-${spec.id}`} className="text-base font-semibold">
           {spec.label}
         </h3>
-        <Badge variant={spec.required ? "default" : "muted"}>{spec.required ? "Obligatorio" : "Opcional"}</Badge>
+        {!spec.required && <Badge variant="muted">Opcional</Badge>}
         {statusBadge}
       </header>
 
-      <p className="text-sm">{spec.what_to_upload}</p>
-      <div className="mt-2 grid gap-3 text-xs md:grid-cols-[3fr_2fr]">
+      <p className="text-muted-foreground">{spec.what_to_upload}</p>
+      <details className="group mt-2">
+        <summary className="cursor-pointer select-none text-sm font-medium text-primary hover:underline">
+          {spec.required ? "Ver qué debe contener" : "Ver ejemplos"} · {formats}
+        </summary>
+      <div className="mt-3 grid gap-4 rounded-lg bg-muted/50 p-3 text-sm md:grid-cols-[3fr_2fr]">
         <div>
           <p className="mb-1 font-medium text-muted-foreground">{spec.required ? "Debe contener" : "Qué puede subir"}</p>
           <ul className="space-y-0.5">
@@ -208,7 +212,7 @@ export function SlotCard({
           <p>
             <span className="font-medium text-muted-foreground">Ejemplos:</span>{" "}
             {spec.examples.map((ex) => (
-              <code key={ex} className="mr-1 inline-block rounded bg-muted px-1 py-0.5 text-[11px]">
+              <code key={ex} className="mr-1 inline-block rounded bg-card px-1 py-0.5 text-xs">
                 {ex}
               </code>
             ))}
@@ -218,6 +222,7 @@ export function SlotCard({
           </p>
         </div>
       </div>
+      </details>
 
       {entries.length > 0 && (
         <ul className="mt-3 space-y-2">
@@ -251,15 +256,15 @@ export function SlotCard({
             if (!disabled) onAdd(Array.from(e.dataTransfer.files));
           }}
           className={cn(
-            "mt-3 flex cursor-pointer items-center justify-center gap-2 rounded-md border-2 border-dashed px-3 py-4 text-center text-sm transition-colors",
+            "mt-4 flex cursor-pointer items-center justify-center gap-3 rounded-lg border-2 border-dashed px-4 py-5 text-center transition-colors",
             dragging ? "border-primary bg-accent" : "border-input hover:bg-muted/60",
             disabled && "cursor-not-allowed opacity-60",
           )}
         >
-          <Upload className="h-4 w-4 text-muted-foreground" />
+          <Upload className="h-5 w-5 text-muted-foreground" />
           <span>
             <span className="font-medium">{entries.length ? "Agregar otro archivo" : "Arrastre el archivo aquí o haga clic para seleccionarlo"}</span>
-            <span className="block text-xs text-muted-foreground">{formats}</span>
+            <span className="block text-sm text-muted-foreground">{formats} · máx. {maxFileMb} MB</span>
           </span>
           <input
             ref={inputRef}
