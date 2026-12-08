@@ -1,11 +1,9 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Inter } from "next/font/google";
+import "@fontsource-variable/inter";
 import { Plus, Telescope } from "lucide-react";
 import { AppGate } from "@/components/app-gate";
 import "./globals.css";
-
-const inter = Inter({ subsets: ["latin"], variable: "--font-sans" });
 
 export const metadata: Metadata = {
   title: "Catalejo Deal Desk",
@@ -14,7 +12,7 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="es" className={inter.variable}>
+    <html lang="es">
       <body className="min-h-screen font-sans">
         <header className="sticky top-0 z-40 h-14 border-b bg-card/95 backdrop-blur print:hidden">
           <div className="flex h-full items-center justify-between px-4 sm:px-6">
