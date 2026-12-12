@@ -21,6 +21,44 @@ export function moneyWithUnit(valueCop: number | null | undefined, unit: Display
   return unit === "COP_M" ? `COP ${body} M` : `USD ${body} M`;
 }
 
+/**
+ * Lee un número como lo escribe una persona, en formato colombiano o anglosajón:
+ * "1.500" = 1500, "1.500,75" = 1500.75, "1,5" = 1.5, "1500.75" = 1500.75, "-120" o "(120)" = -120.
+ * Devuelve null si el texto no es un número. `Number("1.500")` daría 1,5: mil veces menos.
+ */
+export function parseLocaleNumber(text: string): number | null {
+  let s = text.replace(/\s|\$|COP/gi, "");
+  let negative = false;
+  if (/^\(.+\)$/.test(s)) {
+    negative = true;
+    s = s.slice(1, -1);
+  }
+  if (s.startsWith("-")) {
+    negative = !negative;
+    s = s.slice(1);
+  }
+  if (!/^\d[\d.,]*$/.test(s)) return null;
+  const lastDot = s.lastIndexOf(".");
+  const lastComma = s.lastIndexOf(",");
+  const grouped = (sep: string) => new RegExp(`^[1-9]\\d{0,2}(\\${sep}\\d{3})+$`).test(s);
+  if (lastDot >= 0 && lastComma >= 0) {
+    // Con ambos separadores, el último es el decimal.
+    s = lastComma > lastDot ? s.replace(/\./g, "").replace(",", ".") : s.replace(/,/g, "");
+  } else if (lastComma >= 0) {
+    s = grouped(",") ? s.replace(/,/g, "") : s.replace(",", ".");
+  } else if (lastDot >= 0 && grouped(".")) {
+    s = s.replace(/\./g, "");
+  }
+  const value = Number(s);
+  if (!Number.isFinite(value)) return null;
+  return negative ? -value : value;
+}
+
+/** Valor en pesos completos, para confirmar lo que se interpretó de un campo: "COP 1.500.000.000". */
+export function formatCopFull(valueCop: number): string {
+  return `COP ${valueCop < 0 ? "-" : ""}${nf(0).format(Math.abs(valueCop))}`;
+}
+
 export function unitLabel(unit: DisplayUnit): string {
   return unit === "COP_M" ? "COP millones" : "USD millones";
 }

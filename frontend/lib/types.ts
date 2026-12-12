@@ -139,6 +139,8 @@ export interface DealDossier {
   city: string;
   periods: string[];
   pre_closing_trial_balance_periods: string[];
+  /** Periodos cuyo balance no cubre el año completo (corte intermedio); el motor los avisa con PARTIAL_PERIOD. */
+  partial_year_periods?: string[];
   documents: SourceDocument[];
   mapped_accounts: MappedAccountItem[];
   unreadable_or_unmapped_items: UnreadableItem[];

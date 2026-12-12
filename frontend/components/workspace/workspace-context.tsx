@@ -11,6 +11,11 @@ export interface InspectorState {
   title?: string;
 }
 
+export interface RecalcResult {
+  ok: boolean;
+  error: string | null;
+}
+
 export type WorkspaceTab = "summary" | "memo" | "financials" | "flags";
 export type SidePanel = "chat" | "evidence";
 
@@ -27,7 +32,11 @@ export interface WorkspaceContextValue {
   setInspector: (s: InspectorState | null) => void;
   /** Abre en el inspector una o varias citas (por id o por objeto). */
   openCitations: (refs: (string | SourceCitation)[], title?: string) => void;
-  recalc: (body: RecalculateRequest) => Promise<boolean>;
+  /**
+   * Recalcula y guarda. Devuelve el error del servidor en vez de lanzarlo; con `showError: false` no lo pinta en la
+   * página (para mostrarlo dentro de un diálogo, que tapa la página).
+   */
+  recalc: (body: RecalculateRequest, opts?: { showError?: boolean }) => Promise<RecalcResult>;
   busy: boolean;
   lastRecalcMs: number | null;
   registerCitations: (citations: SourceCitation[]) => void;

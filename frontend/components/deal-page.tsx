@@ -21,6 +21,7 @@ import { RedFlagsTab } from "@/components/workspace/redflags-tab";
 import { SummaryTab } from "@/components/workspace/summary-tab";
 import {
   type InspectorState,
+  type RecalcResult,
   type SidePanel,
   WorkspaceContext,
   type WorkspaceContextValue,
@@ -55,6 +56,7 @@ export function DealPage() {
   const [tab, setTab] = useState<WorkspaceTab>("summary");
   const [sidePanel, setSidePanel] = useState<SidePanel>("chat");
   const [job, setJob] = useState<JobStatus | null>(null);
+  const [reconnecting, setReconnecting] = useState(false);
 
   useEffect(() => {
     const current = dealIdFromLocation();
@@ -81,10 +83,13 @@ export function DealPage() {
     const dealId = id;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let failures = 0;
     async function poll() {
       try {
         const status = await api.getStatus(dealId);
         if (cancelled) return;
+        failures = 0;
+        setReconnecting(false);
         if (status.status === "DONE") {
           const loaded = await api.getDeal(dealId);
           if (!cancelled) {
@@ -96,7 +101,17 @@ export function DealPage() {
         setJob(status);
         if (status.status !== "FAILED") timer = setTimeout(poll, POLL_MS);
       } catch (e) {
-        if (!cancelled) setError((e as ApiError).message);
+        if (cancelled) return;
+        const status = (e as ApiError).status;
+        if (status === 401) return; // la pantalla del código de acceso recarga la página al validarlo
+        if (status === 0 || status >= 500) {
+          // Un corte de red o un reinicio del servidor no detiene el seguimiento: el análisis sigue corriendo allá.
+          failures += 1;
+          setReconnecting(true);
+          timer = setTimeout(poll, Math.min(30_000, POLL_MS * 2 ** failures));
+        } else {
+          setError((e as ApiError).message);
+        }
       }
     }
     poll();
@@ -131,8 +146,8 @@ export function DealPage() {
   );
 
   const recalc = useCallback(
-    async (body: RecalculateRequest) => {
-      if (!view) return false;
+    async (body: RecalculateRequest, opts: { showError?: boolean } = {}): Promise<RecalcResult> => {
+      if (!view) return { ok: false, error: null };
       setBusy(true);
       setActionError(null);
       const started = performance.now();
@@ -149,10 +164,11 @@ export function DealPage() {
             : prev,
         );
         setLastRecalcMs(performance.now() - started);
-        return true;
+        return { ok: true, error: null };
       } catch (e) {
-        setActionError((e as ApiError).message);
-        return false;
+        const message = (e as ApiError).message;
+        if (opts.showError !== false) setActionError(message);
+        return { ok: false, error: message };
       } finally {
         setBusy(false);
       }
@@ -175,11 +191,24 @@ export function DealPage() {
       </main>
     );
   }
-  if (!view && job) return <ProcessingView job={job} />;
+  if (!view && job) {
+    return (
+      <>
+        {reconnecting && (
+          <div role="status" className="flex items-center justify-center gap-2 border-b bg-amber-50 px-4 py-2 text-xs text-amber-900">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            Se perdió la conexión con el servidor. El análisis sigue en curso; reintentando…
+          </div>
+        )}
+        <ProcessingView job={job} />
+      </>
+    );
+  }
   if (!view) {
     return (
       <main className="flex h-[calc(100vh-3.5rem)] items-center justify-center gap-2 text-muted-foreground">
-        <Loader2 className="h-5 w-5 animate-spin" /> Cargando expediente…
+        <Loader2 className="h-5 w-5 animate-spin" />
+        {reconnecting ? "Sin conexión con el servidor; reintentando…" : "Cargando expediente…"}
       </main>
     );
   }
