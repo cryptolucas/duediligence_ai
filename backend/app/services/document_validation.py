@@ -30,6 +30,7 @@ from app.services.document_parser import (
     UnsupportedDocumentError,
     parse_document,
 )
+from app.services.puc_mapper import detect_sign_convention, natural_nature
 
 MAX_FILE_MB = 25
 
@@ -136,6 +137,8 @@ MONTHS = {
 EXPEDITION_NUMERIC_RE = re.compile(r"expedici[óo]n\D{0,30}?(\d{1,2})[/-](\d{1,2})[/-](\d{4})", re.IGNORECASE)
 EXPEDITION_TEXT_RE = re.compile(r"expedici[óo]n\D{0,30}?(\d{1,2})\s+de\s+([a-záéíóú]+)\s+de\s+(\d{4})", re.IGNORECASE)
 CERT_MAX_AGE_DAYS = 30
+# Un balance de prueba completo cuadra: débitos = créditos. Por encima de esta diferencia (% del lado mayor) se avisa.
+DEBIT_CREDIT_GAP_WARNING_PCT = 1.0
 FORMAT_LABEL = {"PDF": "PDF", "XLSX": "Excel", "XLS": "Excel (.xls)", "CSV": "CSV", "DOCX": "Word", "TXT": "texto"}
 
 
@@ -156,6 +159,26 @@ def _full_text(parsed: ParsedDocument, max_pages: Optional[int] = None) -> str:
 
 def _value_rows(parsed: ParsedDocument):
     return [r for r in parsed.trial_balance_rows if r.is_leaf and r.display_value]
+
+
+def debit_credit_gap_pct(parsed: ParsedDocument) -> dict[str, float]:
+    """Por periodo: |débitos − créditos| como % del lado mayor. Cerca de 0 = el balance de prueba está completo."""
+    by_period: dict[str, list] = {}
+    for row in _value_rows(parsed):
+        by_period.setdefault(row.period, []).append(row)
+    gaps: dict[str, float] = {}
+    for period, rows in by_period.items():
+        convention = detect_sign_convention((r.code, r.display_value) for r in rows)
+        debit = credit = 0.0
+        for r in rows:
+            value = r.display_value if convention == "DEBIT_POSITIVE" or natural_nature(r.code) == "D" else -r.display_value
+            if value >= 0:
+                debit += value
+            else:
+                credit -= value
+        if max(debit, credit) > 0:
+            gaps[period] = abs(debit - credit) / max(debit, credit) * 100
+    return gaps
 
 
 def detect_slot(parsed: ParsedDocument) -> Optional[str]:
@@ -298,6 +321,29 @@ def _check_trial_balance(parsed: ParsedDocument, issues: list[ValidationIssue]) 
                 level="warning",
                 message="No hay cuentas de activo (clase 1): solo se podrá analizar el estado de resultados.",
                 fix="Exporte el balance de prueba completo (clases 1 a 6).",
+            )
+        )
+    for period, gap in sorted(debit_credit_gap_pct(parsed).items()):
+        if gap > DEBIT_CREDIT_GAP_WARNING_PCT and period != "PERIODO_DESCONOCIDO":
+            issues.append(
+                ValidationIssue(
+                    level="warning",
+                    message=f"Los débitos y créditos de {period} no cuadran (diferencia del {gap:.0f} %): el balance parece incompleto.",
+                    fix=(
+                        "Verifique que el archivo traiga todas las cuentas (clases 1 a 6) y la columna de saldo final completa. "
+                        "Si el balance y los resultados vienen en archivos distintos, cargue ambos en esta casilla."
+                    ),
+                )
+            )
+    for period, note in sorted(parsed.partial_periods.items()):
+        issues.append(
+            ValidationIssue(
+                level="warning",
+                message=f"El balance de {period} es intermedio ({note}): no cubre el año completo.",
+                fix=(
+                    "Con este periodo no se calcularán crecimientos, días de rotación, deuda/EBITDA ni valoración. "
+                    "Si tiene el balance del cierre anual, cárguelo también."
+                ),
             )
         )
     real_periods = [p for p in periods if p != "PERIODO_DESCONOCIDO"]
@@ -559,4 +605,5 @@ def assign_slot(parsed: ParsedDocument, slot: str) -> ParsedDocument:
         if source.document_type in PRIMARY_TYPES_BY_SLOT.values():
             source = source.model_copy(update={"document_type": "OTHER"})
         rows = []
-    return parsed.model_copy(update={"source": source, "trial_balance_rows": rows})
+    partial = parsed.partial_periods if slot == "TRIAL_BALANCE" else {}
+    return parsed.model_copy(update={"source": source, "trial_balance_rows": rows, "partial_periods": partial})

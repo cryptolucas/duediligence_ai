@@ -12,7 +12,7 @@ else
   echo "Creando entorno virtual de Python e instalando dependencias..."
   python3 -m venv "$ROOT/backend/.venv"
   PY="$ROOT/backend/.venv/bin/python"
-  "$PY" -m pip install -r "$ROOT/backend/requirements.txt"
+  "$PY" -m pip install -r "$ROOT/backend/requirements-dev.txt"
 fi
 
 if [ ! -d "$ROOT/frontend/node_modules" ]; then

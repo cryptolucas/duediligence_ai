@@ -2,7 +2,17 @@
 
 import { useState } from "react";
 import { CheckCircle2, Info, Plus, Trash2, TriangleAlert } from "lucide-react";
-import { ADJ_CATEGORY_LABEL, formatDays, formatMoney, formatMultiple, formatPct, moneyWithUnit, unitLabel } from "@/lib/format";
+import {
+  ADJ_CATEGORY_LABEL,
+  formatCopFull,
+  formatDays,
+  formatMoney,
+  formatMultiple,
+  formatPct,
+  moneyWithUnit,
+  parseLocaleNumber,
+  unitLabel,
+} from "@/lib/format";
 import type { AdjustmentCategory, EbitdaAdjustment, FinancialEngineResult, TracedValue } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
@@ -244,29 +254,36 @@ function ManualAdjustmentDialog({ defaultPeriod }: { defaultPeriod: string }) {
   });
   const [error, setError] = useState<string | null>(null);
   const doc = docs.find((d) => d.document_id === form.docId);
+  // El monto se escribe en millones con el mismo formato que muestra la aplicación ("1.500" = mil quinientos millones).
+  const amountM = parseLocaleNumber(form.amountM);
+  const amountCop = amountM === null ? null : Math.round(amountM * 1_000_000);
 
   async function submit() {
-    const amount = Number(form.amountM.replace(",", "."));
-    if (!form.title.trim() || !form.rationale.trim() || !Number.isFinite(amount) || amount === 0) {
-      setError("Complete título, monto (distinto de cero) y justificación.");
+    if (form.title.trim().length < 3 || form.rationale.trim().length < 3 || amountCop === null || amountCop === 0) {
+      setError("Complete título, monto en millones (distinto de cero) y justificación.");
       return;
     }
     setError(null);
-    const ok = await recalc({
+    const result = await recalc(
+      {
       manual_adjustments: [
         {
           title: form.title.trim(),
           category: form.category,
           period: form.period,
-          amount_cop: Math.round(amount * 1_000_000),
+          amount_cop: amountCop,
           rationale: form.rationale.trim(),
           evidence: form.docId && form.quote.trim() ? { document_id: form.docId, page_or_sheet: form.page, exact_quote: form.quote.trim() } : null,
         },
       ],
-    });
-    if (ok) {
+      },
+      { showError: false }, // el diálogo tapa la página: el rechazo del servidor se muestra aquí dentro
+    );
+    if (result.ok) {
       setOpen(false);
       setForm({ ...form, title: "", amountM: "", rationale: "", quote: "" });
+    } else {
+      setError(result.error ?? "No se pudo guardar el ajuste. Intente de nuevo.");
     }
   }
 
@@ -318,6 +335,11 @@ function ManualAdjustmentDialog({ defaultPeriod }: { defaultPeriod: string }) {
               <Label htmlFor="adj-amount">COP millones</Label>
               <Input id="adj-amount" inputMode="decimal" placeholder="120" value={form.amountM} onChange={(e) => setForm({ ...form, amountM: e.target.value })} />
             </div>
+            {form.amountM.trim() !== "" && (
+              <p className={cn("col-span-2 text-xs", amountCop === null ? "text-destructive" : "text-muted-foreground")} aria-live="polite">
+                {amountCop === null ? "No es un número válido." : `= ${formatCopFull(amountCop)}`}
+              </p>
+            )}
           </div>
           <div className="col-span-2">
             <Label htmlFor="adj-rat">Justificación</Label>

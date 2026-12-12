@@ -66,10 +66,12 @@ export default function HomePage() {
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let activeBefore = 0;
+    let failures = 0;
     async function refresh() {
       try {
         const [list, pending] = await Promise.all([api.listDeals(), api.listJobs()]);
         if (cancelled) return;
+        failures = 0;
         setDeals(list);
         setJobs(pending);
         setError(null);
@@ -78,7 +80,14 @@ export default function HomePage() {
         if (active > 0 || activeBefore > 0) timer = setTimeout(refresh, 3000);
         activeBefore = active;
       } catch (e) {
-        if (!cancelled) setError((e as ApiError).message);
+        if (cancelled) return;
+        setError((e as ApiError).message);
+        const status = (e as ApiError).status;
+        // Un corte de red o un reinicio del servidor es pasajero: se sigue intentando (el aviso se quita al reconectar).
+        if (status === 0 || status >= 500) {
+          failures += 1;
+          timer = setTimeout(refresh, Math.min(30_000, 3000 * 2 ** failures));
+        }
       }
     }
     refresh();

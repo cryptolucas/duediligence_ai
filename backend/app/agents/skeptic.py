@@ -25,7 +25,7 @@ from app.schemas.deal import (
     UnreadableItem,
 )
 from app.schemas.financials import FinancialEngineResult
-from app.services.citation_guard import verify_quote
+from app.services.citation_guard import MIN_CLAIM_QUOTE_CHARS, verify_quote
 from app.services.llm_client import LLMError
 from app.services.memo_renderer import format_cop_millions, format_days, format_multiple, format_pct
 
@@ -141,7 +141,8 @@ def rule_based_red_flags(
             )
 
     revenue_cits = _cites(accounts, last, ["REVENUE"]) + _cites(accounts, prev, ["REVENUE"], 2) if prev else []
-    if prev and revenue_cits and inc[prev].revenue.value_cop > 0 and inc[last].revenue.value_cop < inc[prev].revenue.value_cop:
+    comparable = inc[last].revenue_growth_yoy_pct is not None  # None si alguno de los dos periodos es parcial
+    if prev and revenue_cits and comparable and inc[prev].revenue.value_cop > 0 and inc[last].revenue.value_cop < inc[prev].revenue.value_cop:
         flags.append(
             RedFlagItem(
                 id="rf_rule_ventas",
@@ -222,6 +223,11 @@ def rule_based_missing_info(
     if "FINANCIAL_STATEMENTS_PDF" not in types:
         add("mi_rule_eeff", "Financiero", "Estados financieros dictaminados con sus notas de los últimos tres años.",
             "Las notas explican el detalle de los números (deudas, litigios, partes relacionadas) y nos evitan sorpresas.")
+    partial = [w.period for w in result.warnings if w.code == "PARTIAL_PERIOD" and w.period]
+    if partial:
+        add("mi_rule_periodo_parcial", "Financiero",
+            f"Balance de prueba del cierre anual más reciente (el de {', '.join(partial)} es un corte intermedio).",
+            "Con un año completo podemos compararlo con los anteriores y estimar el valor de la empresa; con un corte parcial no.")
     if len(result.periods) < 3:
         add("mi_rule_periodos", "Financiero", "Balances de prueba de los últimos tres cierres anuales.",
             "Con tres años podemos ver la tendencia real del negocio y no solo una foto de un año.")
@@ -287,7 +293,7 @@ def _llm_flags(state: dict, runtime: AgentRuntime, notes: list[str]) -> tuple[li
     for n, prop in enumerate(proposals[:MAX_AI_FLAGS], start=1):
         citations = []
         for ev in prop.evidence:
-            verified = verify_quote(documents, ev.document_id, ev.page_or_sheet, ev.exact_quote, 0.85).citation
+            verified = verify_quote(documents, ev.document_id, ev.page_or_sheet, ev.exact_quote, 0.85, MIN_CLAIM_QUOTE_CHARS).citation
             if verified is not None and verified.citation_id not in {c.citation_id for c in citations}:
                 citations.append(verified)
         if not citations:
@@ -312,9 +318,6 @@ def _llm_flags(state: dict, runtime: AgentRuntime, notes: list[str]) -> tuple[li
     return flags, missing
 
 
-HARD_RULE_IDS = ("rf_rule_balance_", "rf_rule_ilegibles", "rf_rule_contingencias")
-
-
 def run_skeptic(state: dict, runtime: AgentRuntime) -> dict:
     timer = NodeTimer("node_skeptic_red_team", runtime.effective_mode)
     calls_before = getattr(runtime.llm, "calls", 0)
@@ -328,9 +331,10 @@ def run_skeptic(state: dict, runtime: AgentRuntime) -> dict:
     if runtime.uses_llm:
         try:
             ai_flags, ai_missing = _llm_flags(state, runtime, notes)
-            # Con LLM se conservan solo las reglas "duras" (descuadres, ilegibles, contingencias) para no duplicar temas.
-            flags = ai_flags + [f for f in rule_flags if f.id.startswith(HARD_RULE_IDS)]
-            missing = ai_missing + [m for m in rule_missing if m.id in ("mi_rule_camara", "mi_rule_eeff", "mi_rule_periodos")]
+            # Las alertas deterministas se conservan siempre: si el modelo no redescubre una señal (o su cita no pasa el
+            # guardián), no puede perderse. Es preferible un tema repetido a una alerta menos.
+            flags = ai_flags + rule_flags
+            missing = ai_missing + [m for m in rule_missing if m.id in ("mi_rule_camara", "mi_rule_eeff", "mi_rule_periodos", "mi_rule_periodo_parcial")]
         except LLMError as exc:
             notes.append(f"Fallo del LLM escéptico ({exc}); se usan solo reglas deterministas.")
     severity_order = {"CRITICAL_DEALBREAKER": 0, "HIGH": 1, "MEDIUM": 2}

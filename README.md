@@ -43,7 +43,7 @@ backend lo sirve en la misma URL que la API (`FRONTEND_DIR`), así que no hay CO
 ```bash
 cd backend
 python -m venv .venv
-.venv/Scripts/python -m pip install -r requirements.txt   # Windows (Linux/macOS: .venv/bin/python)
+.venv/Scripts/python -m pip install -r requirements-dev.txt   # Windows (Linux/macOS: .venv/bin/python)
 copy .env.example .env                                     # opcional: GROQ_API_KEY (gratuita)
 .venv/Scripts/python -m pytest
 .venv/Scripts/python -m uvicorn app.main:app --reload --port 8000
@@ -69,8 +69,8 @@ Para probar la carga de archivos propios con documentos reales del caso demo (XL
 | POST | `/api/deals/upload` | `use_demo=true` → 201 con el expediente. Documentos por casilla (`trial_balance_files`, `financial_statements_files`, `chamber_certificate_files` obligatorios; `other_files` opcional) + `llm_mode` → se validan y parsean al instante; si falta un obligatorio o un archivo no pasa la validación responde **422** con la lista de problemas; si no, **202** con el estado del job y el grafo corre en segundo plano |
 | GET | `/api/deals/{id}/status` | Progreso del job: nodo actual, % (nodos completados), llamadas LLM, eventos, error |
 | GET | `/api/jobs` | Procesamientos en curso o fallidos |
-| POST | `/api/deals/{id}/recalculate` | Toggles de ajustes, ajustes manuales, descartar red flags; recálculo determinista |
-| POST | `/api/deals/{id}/chat` | Preguntas sobre fuentes y simulación de escenarios |
+| POST | `/api/deals/{id}/recalculate` | Toggles de ajustes, ajustes manuales, descartar red flags; recálculo determinista. Guardar (`persist`, por defecto) solo desde el navegador que creó la operación; con `persist=false` cualquiera con el enlace puede simular |
+| POST | `/api/deals/{id}/chat` | Preguntas sobre fuentes y simulación de escenarios (solo desde el navegador que creó la operación) |
 
 ### Modos de procesamiento
 
@@ -92,7 +92,7 @@ Si el servidor se reinicia a mitad de un procesamiento, el job queda marcado com
 
 | Casilla | Formatos | Para qué |
 |---|---|---|
-| 1 · Balance de prueba (obligatorio, hasta 3) | XLSX, XLS, XLSM, CSV | Única fuente de cifras del motor. Se valida: cuentas PUC, saldos, año identificable, clases 1 y 4. |
+| 1 · Balance de prueba (obligatorio, hasta 3) | XLSX, XLS, XLSM, CSV | Única fuente de cifras del motor. Se valida: cuentas PUC, saldos, año identificable (por la fecha de corte, no la de impresión), clases 1 y 4, y que débitos y créditos cuadren. Un balance intermedio (ej. enero–junio) se acepta con aviso: no entra en crecimientos, días de rotación ni valoración. |
 | 2 · Estados financieros con notas (obligatorio, hasta 3) | PDF digital | Notas → ajustes al EBITDA, deudas, litigios, partes relacionadas. Se valida: estados y notas presentes, texto legible. |
 | 3 · Certificado de existencia y representación legal (obligatorio, 1) | PDF digital | Razón social, NIT y CIIU (múltiplos). Se valida el tipo de documento, el NIT y la antigüedad (>30 días = advertencia). |
 | Otros archivos (opcional, hasta 10) | PDF, DOCX, XLSX, XLS, CSV, TXT | Contexto complementario: teaser, avalúos, contratos, cartera, actas… |
@@ -110,9 +110,9 @@ fuentes principales no caben, y se avisa si un documento parece de otra empresa 
 
 - `app/schemas/deal.py` — `SourceCitation`, `MappedAccountItem`, `EbitdaAdjustment`, `RedFlagItem`, `MissingInfoItem` y el expediente `DealDossier`, que rechaza citas a documentos inexistentes. Los `CitedFact` sin fuente deben ir como `MISSING_DATA`.
 - `app/services/financial_engine.py` — toda la aritmética (márgenes, YoY/CAGR, puente de EBITDA, capital de trabajo, deuda neta, ecuación contable, valoración P25/mediana/P75, exposición a contingencias). Solo depende de la librería estándar y los esquemas; los tests lo verifican.
-- `app/services/document_parser.py` — PDF (PyMuPDF, con pdfplumber como alternativa) reagrupado por renglón visual, con columnas unidas por ` | ` y coordenadas por línea. Excel/CSV serializado por fila. Detecta balances de prueba: encabezados, columna de saldo final, periodo y cuentas hoja (evita sumar niveles agregados 1/11/1105).
+- `app/services/document_parser.py` — PDF (PyMuPDF, con pdfplumber como alternativa) reagrupado por renglón visual, con columnas unidas por ` | ` y coordenadas por línea. Excel/CSV serializado por fila. Detecta balances de prueba: encabezados, columna de saldo final (una por año, o débito y crédito por separado, que se netean), periodo por fecha de corte y cuentas hoja (evita sumar niveles agregados 1/11/1105). Un mismo año repartido en varias hojas se une si sus cuentas no se solapan.
 - `app/services/puc_mapper.py` — clasificación PUC por prefijo, detección de la convención de signos del export (Siigo: créditos negativos) y de balances pre-cierre.
-- `app/services/citation_guard.py` — toda cita propuesta por un LLM se verifica literalmente contra el documento; si no aparece, la afirmación se descarta. Los montos de ajustes se convierten a COP por código según las unidades del documento, y si la cifra no aparece en la cita, el ajuste queda `PENDING_REVIEW`.
+- `app/services/citation_guard.py` — toda cita propuesta por un LLM se verifica literalmente contra el documento; si no aparece, la afirmación se descarta. Un dato solo queda `VERIFIED` si además su valor (NIT, CIIU, nombre) está dentro de la cita. Los montos de ajustes se convierten a COP por código: manda la unidad escrita junto a la cifra («$350 millones») y, si no la hay, la del documento; si la cifra no aparece en la cita, el ajuste queda `PENDING_REVIEW`.
 - `app/services/document_validation.py` — casillas de carga (textos para la interfaz) y validación determinista por casilla.
 - `app/services/llm_client.py` — cliente HTTP compatible con OpenAI (sin SDKs pesados) y Ollama nativo: reintentos ante 429
   respetando `retry-after`, modelo de respaldo, reducción automática del contexto si el proveedor lo rechaza por tamaño.

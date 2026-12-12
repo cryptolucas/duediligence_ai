@@ -10,6 +10,7 @@ Si la cita no se encuentra, la afirmación se descarta o queda marcada; nunca se
 from __future__ import annotations
 
 import hashlib
+import re
 import unicodedata
 from dataclasses import dataclass
 from typing import Iterable, Optional, Sequence
@@ -17,6 +18,30 @@ from typing import Iterable, Optional, Sequence
 from app.schemas.deal import SourceCitation, SourceDocument
 
 MIN_QUOTE_CHARS = 6
+# Afirmaciones (ajustes, red flags, litigios): una cita de una sola palabra o cifra ("socios", "350.000") aparece en
+# cualquier documento y no respalda nada. 15 caracteres deja pasar un renglón corto de tabla ("Arriendos | 350.000").
+MIN_CLAIM_QUOTE_CHARS = 15
+
+
+def _plain(text: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFD", text.lower()) if unicodedata.category(c) != "Mn")
+
+
+def value_supported_by_quote(value: str, quote: str, min_word_ratio: float = 0.8) -> bool:
+    """True si el valor que extrajo el modelo aparece en la cita: todos sus números y la mayoría de sus palabras.
+
+    Que la cita exista en el documento no prueba que respalde el dato: un NIT inventado puede venir acompañado de una
+    cita real cualquiera. Esta comprobación es la que permite marcar un dato como VERIFIED.
+    """
+    plain_value, plain_quote = _plain(value), _plain(quote)
+    quote_digits = re.sub(r"\D", "", plain_quote)
+    numbers = re.findall(r"\d[\d.,\-]*\d|\d", plain_value)
+    if any(re.sub(r"\D", "", number) not in quote_digits for number in numbers):
+        return False
+    words = re.findall(r"[a-z]{3,}", plain_value)
+    if not words:
+        return bool(numbers)
+    return sum(1 for word in words if word in plain_quote) / len(words) >= min_word_ratio
 
 
 def _normalize_with_map(text: str) -> tuple[str, list[int]]:
@@ -39,10 +64,10 @@ def _normalize_with_map(text: str) -> tuple[str, list[int]]:
     return "".join(out_chars), index_map
 
 
-def find_literal(content: str, quote: str) -> Optional[str]:
+def find_literal(content: str, quote: str, min_chars: int = MIN_QUOTE_CHARS) -> Optional[str]:
     """Devuelve la subcadena literal de ``content`` que corresponde a ``quote`` (o None)."""
     quote = (quote or "").strip().strip('"“”«»')
-    if len(quote) < MIN_QUOTE_CHARS:
+    if len(quote) < min_chars:
         return None
     if quote in content:
         return quote
@@ -109,8 +134,12 @@ def verify_quote(
     page_or_sheet: Optional[str],
     quote: str,
     confidence: float = 0.85,
+    min_chars: int = MIN_QUOTE_CHARS,
 ) -> VerificationResult:
-    """Ubica literalmente una cita propuesta por un agente y devuelve una SourceCitation verificada."""
+    """Ubica literalmente una cita propuesta por un agente y devuelve una SourceCitation verificada.
+
+    ``min_chars``: largo mínimo de la cita (``MIN_CLAIM_QUOTE_CHARS`` para ajustes, red flags y litigios).
+    """
     by_id = {d.document_id: d for d in documents}
 
     def candidates() -> Iterable[tuple[SourceDocument, str, bool]]:
@@ -130,7 +159,7 @@ def verify_quote(
 
     for doc, page, relocated in candidates():
         content = next(p.content for p in doc.pages if p.page_or_sheet == page)
-        literal = find_literal(content, quote)
+        literal = find_literal(content, quote, min_chars)
         if literal is not None:
             penalty = 0.1 if relocated else 0.0
             return VerificationResult(build_citation(doc, page, literal, confidence - penalty), relocated)

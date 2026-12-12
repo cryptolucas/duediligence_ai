@@ -42,28 +42,42 @@ class IngestionError(ValueError):
     """No se encontró ninguna cifra financiera legible en los documentos."""
 
 
+def _row_key(document_id: str, row: TrialBalanceRow) -> str:
+    return f"{document_id}|{row.sheet}|{row.row}|{row.period}"
+
+
+def _accounts_overlap(a: Sequence[TrialBalanceRow], b: Sequence[TrialBalanceRow]) -> bool:
+    """True si dos grupos de filas traen las mismas cuentas (o una es el nivel agregado de la otra)."""
+    codes_a = {r.code for r in a if r.is_leaf and r.display_value}
+    codes_b = {r.code for r in b if r.is_leaf and r.display_value}
+    return any(x.startswith(y) or y.startswith(x) for x in codes_a for y in codes_b)
+
+
 def _llm_review_categories(
-    rows: Sequence[TrialBalanceRow], runtime: AgentRuntime, log_notes: list[str]
+    rows: Sequence[tuple[str, TrialBalanceRow]], runtime: AgentRuntime, log_notes: list[str]
 ) -> dict[str, tuple[str, str, float]]:
-    """Pide al LLM revisar solo las cuentas ambiguas. Devuelve {row_key: (categoría, rationale, confianza)}.
+    """Pide al LLM revisar solo las cuentas ambiguas. ``rows`` = (document_id, fila). Devuelve
+    {clave de la fila: (categoría, rationale, confianza)}.
 
     Las cuentas cuya regla PUC es inequívoca (confianza >= LLM_REVIEW_BELOW_CONFIDENCE: caja, clientes,
     inventarios, ingresos, costo de ventas...) no se envían: el prompt es más corto y barato, y viable con
     modelos locales lentos.
     """
-    rows = [r for r in rows if rule_based_mapping(r.code, r.name).confidence < LLM_REVIEW_BELOW_CONFIDENCE]
+    rows = [(d, r) for d, r in rows if rule_based_mapping(r.code, r.name).confidence < LLM_REVIEW_BELOW_CONFIDENCE]
     if not runtime.uses_llm or not rows:
         return {}
+    # El modelo ve ids cortos (c1, c2…): no dependen de nombres de hoja con espacios ni chocan entre archivos.
+    short_ids = {f"c{n}": _row_key(d, r) for n, (d, r) in enumerate(rows, start=1)}
+    numbered = list(zip(short_ids, (r for _, r in rows)))
     reviewed: dict[str, tuple[str, str, float]] = {}
     # Lote ajustado al presupuesto del modelo (~110 caracteres por cuenta): en planes gratuitos con pocos tokens
     # por minuto se envían lotes más pequeños.
     batch_size = max(20, min(LLM_BATCH_SIZE, input_budget_chars(runtime.llm, INGESTOR_ACCOUNTS) // 110))
-    for start in range(0, len(rows), batch_size):
-        batch = rows[start : start + batch_size]
+    for start in range(0, len(numbered), batch_size):
+        batch = numbered[start : start + batch_size]
         listing = "\n".join(
-            f"- row_id={r.sheet}:{r.row}:{r.period} | código {r.code} | {r.name} | sugerencia regla: "
-            f"{rule_based_mapping(r.code, r.name).category}"
-            for r in batch
+            f"- row_id={short} | código {r.code} | {r.name} | sugerencia regla: {rule_based_mapping(r.code, r.name).category}"
+            for short, r in batch
         )
         try:
             response = runtime.llm.complete_json(  # type: ignore[union-attr]
@@ -77,43 +91,61 @@ def _llm_review_categories(
             log_notes.append(f"LLM no disponible para clasificar cuentas ({exc}); se usan reglas PUC.")
             return reviewed
         for item in response.items:
-            reviewed[item.row_id] = (item.standard_category, item.rationale, item.confidence)
+            if item.row_id in short_ids:
+                reviewed[short_ids[item.row_id]] = (item.standard_category, item.rationale, item.confidence)
     return reviewed
 
 
 def map_trial_balances(
-    parsed: Sequence[ParsedDocument], runtime: AgentRuntime, log_notes: list[str]
+    parsed: Sequence[ParsedDocument],
+    runtime: AgentRuntime,
+    log_notes: list[str],
+    partial_out: Optional[dict[str, str]] = None,
 ) -> tuple[list[MappedAccountItem], list[UnreadableItem], list[str], set[str]]:
+    """``partial_out`` (opcional) recibe los periodos usados que no cubren un año completo: {periodo: descripción}."""
     accounts: list[MappedAccountItem] = []
     unreadable: list[UnreadableItem] = []
     pre_closing: list[str] = []
     covered_periods: set[str] = set()
 
-    # Un solo origen por periodo: el primer documento/hoja que lo trae (evita doble conteo).
-    groups: dict[str, tuple[ParsedDocument, str, list[TrialBalanceRow]]] = {}
+    # Un periodo puede venir repartido en varias hojas o archivos (balance en una, resultados en otra): se unen si sus
+    # cuentas no se solapan. Si se solapan es el mismo balance repetido: se conserva el primero (evita doble conteo).
+    Part = tuple[ParsedDocument, str, list[TrialBalanceRow]]
+    groups: dict[str, list[Part]] = {}
     for doc in parsed:
         by_key: dict[tuple[str, str], list[TrialBalanceRow]] = defaultdict(list)
         for row in doc.trial_balance_rows:
             by_key[(row.period, row.sheet)].append(row)
         for (period, sheet), rows in by_key.items():
-            if period in groups:
+            accepted = groups.setdefault(period, [])
+            if accepted:
+                first = f"{accepted[0][0].source.document_name}/{accepted[0][1]}"
+                if _accounts_overlap(rows, [r for _, _, prev in accepted for r in prev]):
+                    log_notes.append(f"Periodo {period} repetido en {doc.source.document_name}/{sheet}; se conserva {first}.")
+                    continue
                 log_notes.append(
-                    f"Periodo {period} repetido en {doc.source.document_name}/{sheet}; se conserva "
-                    f"{groups[period][0].source.document_name}/{groups[period][1]}."
+                    f"Periodo {period}: las cuentas de {doc.source.document_name}/{sheet} se unen con las de {first} (no se solapan)."
                 )
-                continue
-            groups[period] = (doc, sheet, rows)
+            accepted.append((doc, sheet, rows))
 
-    leaf_rows_all = [r for _, _, rows in groups.values() for r in rows if r.is_leaf and r.display_value]
+    leaf_rows_all = [
+        (doc.source.document_id, r) for parts in groups.values() for doc, _, rows in parts for r in rows if r.is_leaf and r.display_value
+    ]
     reviewed = _llm_review_categories(leaf_rows_all, runtime, log_notes)
 
-    for period, (doc, sheet, rows) in sorted(groups.items()):
+    flat: list[tuple[str, ParsedDocument, str, list[TrialBalanceRow]]] = []
+    for period, parts in sorted(groups.items()):
+        if is_pre_closing(r.code for _, _, rows in parts for r in rows if r.is_leaf and r.display_value):
+            pre_closing.append(period)
+        covered_periods.add(period)
+        flat.extend((period, doc, sheet, rows) for doc, sheet, rows in parts)
+
+    for period, doc, sheet, rows in flat:
         source: SourceDocument = doc.source
         leaves = [r for r in rows if r.is_leaf]
         convention = detect_sign_convention((r.code, r.display_value) for r in leaves if r.display_value is not None)
-        if is_pre_closing(r.code for r in leaves if r.display_value):
-            pre_closing.append(period)
-        covered_periods.add(period)
+        if partial_out is not None and period in doc.partial_periods:
+            partial_out[period] = doc.partial_periods[period]
         for r in leaves:
             if r.display_value is None:
                 unreadable.append(
@@ -129,7 +161,7 @@ def map_trial_balances(
                 continue
             rule = rule_based_mapping(r.code, r.name)
             category, rationale, confidence = rule.category, rule.rationale, rule.confidence
-            llm_view = reviewed.get(f"{r.sheet}:{r.row}:{r.period}")
+            llm_view = reviewed.get(_row_key(source.document_id, r))
             if llm_view is not None:
                 if llm_view[0] != rule.category:
                     rationale = f"{rule.rationale} Ajustado por el agente: {llm_view[1]}"
@@ -317,7 +349,8 @@ def run_ingestor(parsed: Sequence[ParsedDocument], runtime: AgentRuntime) -> dic
     calls_before = getattr(runtime.llm, "calls", 0)
     notes: list[str] = []
     documents = [p.source for p in parsed]
-    accounts, unreadable, pre_closing, covered = map_trial_balances(parsed, runtime, notes)
+    partial: dict[str, str] = {}
+    accounts, unreadable, pre_closing, covered = map_trial_balances(parsed, runtime, notes, partial)
     pdf_accounts, pdf_unreadable = map_pdf_statements(documents, covered, runtime, notes)
     accounts += pdf_accounts
     unreadable += pdf_unreadable
@@ -335,11 +368,17 @@ def run_ingestor(parsed: Sequence[ParsedDocument], runtime: AgentRuntime) -> dic
     if not mapped:
         raise IngestionError(NO_FINANCIALS_MESSAGE)
     periods = sorted({a.period for a in accounts})
+    for period in sorted(set(partial) & set(periods)):
+        notes.append(
+            f"El balance de {period} es intermedio ({partial[period]}): no se calculan con él crecimientos, días de rotación, "
+            "deuda/EBITDA ni valoración."
+        )
     return {
         "documents": documents,
         "mapped_accounts": accounts,
         "unreadable_items": unreadable,
         "pre_closing_periods": sorted(set(pre_closing) & set(periods)),
+        "partial_periods": sorted(set(partial) & set(periods)),
         "periods": periods,
         "processing_log": [
             timer.entry(

@@ -60,6 +60,27 @@ def find_numbers(text: str) -> list[tuple[str, float]]:
     return found
 
 
+_UNIT_AFTER_NUMBER = re.compile(r"\s*(miles\s+de\s+millones|mil\s+millones|millones|mill[oó]n|billones|bill[oó]n|miles|mil)\b", re.IGNORECASE)
+_UNIT_WORD_MULTIPLIERS = {"milesdemillones": 1e9, "milmillones": 1e9, "millones": 1e6, "millon": 1e6, "billones": 1e12, "billon": 1e12, "miles": 1e3, "mil": 1e3}
+
+
+def unit_multiplier_in_text(amount: float, text: str) -> Optional[float]:
+    """Multiplicador escrito junto a la cifra en el texto ("$350 millones" -> 1.000.000). None si la cifra no trae unidad.
+
+    Una nota puede hablar de "millones" dentro de unos estados financieros expresados en miles: la unidad escrita al
+    lado de la cifra manda sobre la unidad general del documento.
+    """
+    target = abs(amount)
+    for match in _NUMBER_TOKEN.finditer(text):
+        value = parse_number(match.group(0).strip().rstrip(".,"))
+        if value is None or abs(abs(value) - target) > max(0.5, target * 1e-9):
+            continue
+        unit = _UNIT_AFTER_NUMBER.match(text, match.end())
+        if unit:
+            return _UNIT_WORD_MULTIPLIERS[re.sub(r"\s+", "", unit.group(1).lower()).replace("ó", "o")]
+    return None
+
+
 def amount_supported_by_text(amount_cop: float, text: str, multipliers: tuple[float, ...] = (1.0, 1_000.0, 1_000_000.0)) -> bool:
     """True si |amount_cop| aparece literalmente en el texto en COP, miles o millones de COP."""
     target = abs(amount_cop)

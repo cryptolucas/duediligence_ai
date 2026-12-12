@@ -10,7 +10,7 @@ if (-not (Test-Path $python)) {
     Write-Host "Creando entorno virtual de Python e instalando dependencias..."
     $launcher = if (Get-Command py -ErrorAction SilentlyContinue) { "py" } else { "python" }
     if ($launcher -eq "py") { & py -3 -m venv (Join-Path $backend ".venv") } else { & python -m venv (Join-Path $backend ".venv") }
-    & $python -m pip install -r (Join-Path $backend "requirements.txt")
+    & $python -m pip install -r (Join-Path $backend "requirements-dev.txt")
 }
 if (-not (Test-Path (Join-Path $frontend "node_modules"))) {
     Write-Host "Instalando dependencias del frontend..."

@@ -50,6 +50,9 @@ export function Markdown({ markdown, className, variant = "screen" }: { markdown
     <div className={cn("memo", className)}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
+        // El memo y el chat salen de documentos de terceros: una imagen apuntando a otro sitio se cargaría sola en el
+        // navegador del analista y podría sacar datos en su URL. El producto no usa imágenes en estos textos.
+        disallowedElements={["img"]}
         components={{
           a: ({ href, children }) => {
             if (href?.startsWith("#cite-")) {

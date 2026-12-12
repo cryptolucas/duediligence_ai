@@ -5,7 +5,7 @@ validado por Pydantic, junto con la bitácora del grafo y el historial del chat.
 
 ``owner_id`` es el espacio de trabajo del navegador que creó la operación (cabecera ``X-Workspace-Id``): en las
 pruebas con usuarios, cada persona ve solo sus operaciones en la lista. No es autenticación: quien tenga el enlace
-directo a una operación puede abrirla.
+directo a una operación puede abrirla (solo lectura; guardar cambios, chatear y eliminar exigen ser quien la creó).
 """
 
 from __future__ import annotations
