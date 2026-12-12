@@ -57,6 +57,7 @@ from app.schemas.api import (
     RecalculateRequest,
     RecalculateResponse,
     UploadRequirements,
+    ValidationIssue,
 )
 from app.schemas.deal import ANALYST_INPUT_DOCUMENT_ID, DealDossier, EbitdaAdjustment, SourceCitation
 from app.services.chat import answer_question
@@ -98,6 +99,31 @@ def _owner(request: Request) -> str:
     return re.sub(r"[^A-Za-z0-9-]", "", request.headers.get("x-workspace-id", ""))[:64]
 
 
+class UploadSizeLimitMiddleware:
+    """Rechaza con 413 las cargas cuyo ``Content-Length`` supera el máximo, antes de leer el cuerpo.
+
+    El formulario multipart se escribe completo en disco antes de llegar al endpoint, así que el límite tiene que
+    aplicarse aquí. Una petición sin ``Content-Length`` pasa, y la acota el propio endpoint al leer cada archivo.
+    """
+
+    def __init__(self, app, limits: dict[str, int]):
+        self.app = app
+        self.limits = limits  # ruta -> bytes máximos del cuerpo
+
+    async def __call__(self, scope, receive, send):
+        limit = self.limits.get(scope.get("path", "")) if scope["type"] == "http" and scope.get("method") == "POST" else None
+        if limit is not None:
+            length = dict(scope["headers"]).get(b"content-length", b"")
+            if length.isdigit() and int(length) > limit:
+                response = JSONResponse(
+                    status_code=413,
+                    content={"detail": f"La carga supera el máximo permitido ({limit // (1024 * 1024)} MB). Quite los archivos más pesados."},
+                )
+                await response(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
 class AccessCodeMiddleware(BaseHTTPMiddleware):
     """Si ACCESS_CODE está definido, la API exige la cabecera X-Access-Code (salvo /api/health)."""
 
@@ -120,6 +146,12 @@ def create_app(
 ) -> FastAPI:
     settings = settings or Settings.from_env()
     app = FastAPI(title="Catalejo Deal Desk API", version=__version__)
+    megabyte = 1024 * 1024
+    app.add_middleware(
+        UploadSizeLimitMiddleware,
+        # Margen para los campos del formulario y los separadores multipart.
+        limits={"/api/deals/upload": (MAX_TOTAL_UPLOAD_MB + 2) * megabyte, "/api/documents/validate": (MAX_FILE_MB + 1) * megabyte},
+    )
     if settings.access_code:
         app.add_middleware(AccessCodeMiddleware, code=settings.access_code)
     # CORS va por fuera (se agrega al final) para que también las respuestas 401 lleven sus cabeceras.
@@ -148,6 +180,15 @@ def create_app(
         if record is None:
             raise HTTPException(status_code=404, detail=f"Operación {deal_id} no encontrada.")
         return record
+
+    def require_owner(request: Request, record: DealRecord, action: str) -> None:
+        """Quien tenga el enlace puede leer una operación, pero solo el navegador que la creó puede cambiarla.
+        Las operaciones sin dueño (anteriores a los espacios de trabajo) siguen abiertas."""
+        if record.owner_id and record.owner_id != _owner(request):
+            raise HTTPException(
+                status_code=403,
+                detail=f"Esta operación es de solo lectura desde este navegador: solo quien la creó puede {action}.",
+            )
 
     def memo_for(dossier: DealDossier, result) -> str:
         """Memo con cifras del motor, sin ids internos y con citas reparadas o marcadas «pendiente de verificar»."""
@@ -218,10 +259,21 @@ def create_app(
         if slot not in SPECS_BY_ID:
             raise HTTPException(status_code=422, detail=f"Casilla desconocida: {slot}.")
         name = _safe_filename(file.filename or "archivo")
+        limit = MAX_FILE_MB * 1024 * 1024
         with tempfile.TemporaryDirectory(prefix="catalejo_val_") as tmp:
             target = Path(tmp) / name
+            size = 0
             with target.open("wb") as fh:
-                shutil.copyfileobj(file.file, fh)
+                while size <= limit and (chunk := file.file.read(1024 * 1024)):
+                    size += len(chunk)
+                    fh.write(chunk)
+            if size > limit:  # no se sigue leyendo ni se intenta abrir un archivo que ya pasó el máximo
+                issue = ValidationIssue(
+                    level="error",
+                    message=f"El archivo pesa más de {MAX_FILE_MB} MB, el máximo permitido.",
+                    fix="Comprima el PDF (por ejemplo, Imprimir → Guardar como PDF) o divídalo en partes.",
+                )
+                return DocumentValidation(file_name=file.filename or name, slot=slot, status="error", summary="Archivo muy grande", issues=[issue])
             validation, _ = validate_file(target, slot, file.filename or name, "doc_validacion")
         return validation
 
@@ -493,11 +545,13 @@ def create_app(
                 digest = hashlib.sha256()
                 with target.open("wb") as fh:
                     while chunk := upload.file.read(1024 * 1024):
+                        total_bytes += len(chunk)
+                        if total_bytes > MAX_TOTAL_UPLOAD_MB * 1024 * 1024:  # se corta antes de seguir escribiendo en disco
+                            raise HTTPException(
+                                status_code=413, detail=f"Los archivos suman más de {MAX_TOTAL_UPLOAD_MB} MB. Quite los opcionales más pesados."
+                            )
                         digest.update(chunk)
                         fh.write(chunk)
-                total_bytes += target.stat().st_size
-                if total_bytes > MAX_TOTAL_UPLOAD_MB * 1024 * 1024:
-                    raise HTTPException(status_code=413, detail=f"Los archivos suman más de {MAX_TOTAL_UPLOAD_MB} MB. Quite los opcionales más pesados.")
                 if digest.hexdigest() in seen_hashes:
                     issues.append(
                         {
@@ -595,6 +649,8 @@ def create_app(
     def recalculate(deal_id: str, body: RecalculateRequest, request: Request) -> RecalculateResponse:
         started = time.perf_counter()
         record = get_record_or_404(request, deal_id)
+        if body.persist:  # simular sin guardar (persist=false) sí se permite con el enlace
+            require_owner(request, record, "guardar cambios en los ajustes o las alertas")
         dossier = repo(request).load_dossier(record)
 
         adjustments = list(dossier.ebitda_adjustments)
@@ -653,6 +709,7 @@ def create_app(
     @app.post("/api/deals/{deal_id}/chat", response_model=ChatResponse)
     def chat(deal_id: str, body: ChatRequest, request: Request) -> ChatResponse:
         record = get_record_or_404(request, deal_id)
+        require_owner(request, record, "usar el chat")  # el chat escribe el historial y consume cuota de IA
         dossier = repo(request).load_dossier(record)
         benchmarks_data = load_benchmarks()
         _, base = recalculate_dossier(dossier, benchmarks_data)
@@ -708,7 +765,14 @@ def mount_frontend(app: FastAPI, root: Path) -> None:
                 return FileResponse(not_found, status_code=404, media_type="text/html")
             raise HTTPException(status_code=404)
         immutable = url_path.startswith("_next/static/")
-        headers = {"Cache-Control": "public, max-age=31536000, immutable" if immutable else "no-cache"}
+        headers = {
+            "Cache-Control": "public, max-age=31536000, immutable" if immutable else "no-cache",
+            "X-Content-Type-Options": "nosniff",
+            "Referrer-Policy": "no-referrer",
+            # El memo y el chat muestran texto generado a partir de documentos de terceros: el navegador no debe cargar
+            # imágenes de otros sitios (vía para sacar datos) ni dejarse incrustar en otra página.
+            "Content-Security-Policy": "img-src 'self' data: blob:; frame-ancestors 'none'",
+        }
         media_type = "text/x-component" if target.suffix == ".txt" else None
         return FileResponse(target, headers=headers, media_type=media_type)
 
