@@ -18,8 +18,9 @@ from typing import Iterable, Optional, Sequence
 from app.schemas.deal import SourceCitation, SourceDocument
 
 MIN_QUOTE_CHARS = 6
-# Afirmaciones (ajustes, red flags, litigios): una cita de pocos caracteres aparece en cualquier documento y no respalda nada.
-MIN_CLAIM_QUOTE_CHARS = 20
+# Afirmaciones (ajustes, red flags, litigios): una cita de una sola palabra o cifra ("socios", "350.000") aparece en
+# cualquier documento y no respalda nada. 15 caracteres deja pasar un renglón corto de tabla ("Arriendos | 350.000").
+MIN_CLAIM_QUOTE_CHARS = 15
 
 
 def _plain(text: str) -> str:

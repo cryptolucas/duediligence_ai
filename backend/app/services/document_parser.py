@@ -385,22 +385,26 @@ def _without_print_info(line: str) -> str:
     return " | ".join(kept)
 
 
-def detect_period(sheet_name: str, header_lines: Sequence[str], file_name: str) -> Optional[PeriodInfo]:
-    """Periodo del balance: nombre de la hoja, encabezado y nombre del archivo, en ese orden.
+def detect_period(sheet_name: str, header_lines: Sequence[str], file_name: str, column_labels: str = "") -> Optional[PeriodInfo]:
+    """Periodo del balance: nombre de la hoja, encabezado (los renglones sobre los títulos de columna), nombre del
+    archivo y, como último recurso, los títulos de columna (un "Presupuesto 2026" no es el año del balance).
 
-    En cada fuente se busca primero una fecha de corte o un rango explícito y después un año suelto. Las fechas de
-    impresión o generación del reporte se ignoran: un balance de 2024 impreso en enero de 2025 es de 2024.
+    Primero se busca en las tres una fecha de corte o un rango explícito ("a 31 de diciembre de 2024"), que es la
+    señal más fiable; si no hay, un año suelto. Las fechas de impresión o generación del reporte se ignoran: un balance
+    de 2024 impreso en enero de 2025 es de 2024.
     """
     sources = (
         [sheet_name.replace("_", " ")],
         [_without_print_info(line) for line in header_lines],
         [Path(file_name).stem.replace("_", " ")],
+        [column_labels],
     )
     for lines in sources:
         for line in lines:
             info = _period_from_text(line)
             if info is not None:
                 return info
+    for lines in sources:
         years = [year for line in lines for year in YEAR_RE.findall(line)]
         if years:
             return PeriodInfo(max(years))
@@ -420,7 +424,12 @@ def _value_columns(labels: dict[int, str]) -> tuple[dict[str, ValueColumn], Opti
         year = YEAR_RE.search(text)
         if year and not _PRIOR_BALANCE_RE.search(text) and not is_debit[col] and not is_credit[col]:
             by_year.setdefault(year.group(1), []).append(col)
-    if by_year and all(len(cols) == 1 for cols in by_year.values()):
+    # Con un solo año etiquetado y además una columna de saldo sin año ("Saldo final | Presupuesto 2025"), manda el saldo.
+    undated_balance = [
+        c for c, t in labels.items()
+        if re.search(r"saldo|valor|total", t) and not YEAR_RE.search(t) and not _PRIOR_BALANCE_RE.search(t) and not is_debit[c] and not is_credit[c]
+    ]  # fmt: skip
+    if by_year and all(len(cols) == 1 for cols in by_year.values()) and (len(by_year) >= 2 or not undated_balance):
         return {year: (cols[0], None) for year, cols in by_year.items()}, None
 
     current = {c: t for c, t in labels.items() if not _PRIOR_BALANCE_RE.search(t)}
@@ -486,8 +495,9 @@ def extract_trial_balance(
         single_value_col = (max(numeric_cols), None)
 
     if not value_cols:
-        header_lines = [row_text.get(r, "") for r, _ in rows[: (header_idx or 0) + 1]]
-        period = detect_period(sheet_name, header_lines, file_name)
+        title_rows = rows[:header_idx] if header_idx is not None else rows[:1]
+        column_labels = row_text.get(rows[header_idx][0], "") if header_idx is not None else ""
+        period = detect_period(sheet_name, [row_text.get(r, "") for r, _ in title_rows], file_name, column_labels)
         if period is None:
             warnings.append(f"Hoja '{sheet_name}': no se pudo determinar el año del balance; se marca PERIODO_DESCONOCIDO.")
         elif period.partial_note:

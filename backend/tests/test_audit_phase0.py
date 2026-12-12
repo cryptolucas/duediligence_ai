@@ -97,8 +97,13 @@ def test_period_comes_from_the_cutoff_date_not_from_the_print_date(header_lines,
 
 def test_sheet_and_file_names_still_identify_the_year():
     assert detect_period("BP_2025", [], "export.xlsx").year == "2025"
+    # Una fecha de corte explícita en el encabezado pesa más que un año suelto en el nombre de la hoja.
+    assert detect_period("Export 2025", ["Balance de prueba a 31 de diciembre de 2024"], "export.xlsx").year == "2024"
     assert detect_period("Hoja1", [], "Balance_2024.xlsx").year == "2024"
-    assert detect_period("Hoja1", ["Código | Nombre | Saldo final"], "export.xlsx") is None
+    assert detect_period("Hoja1", [], "export.xlsx", "Código | Nombre | Saldo final") is None
+    # Los títulos de columna son el último recurso: un año en otra columna no gana al del nombre del archivo.
+    assert detect_period("Hoja1", [], "bp_2025.xlsx", "Código | Nombre | Saldo final | Presupuesto 2026").year == "2025"
+    assert detect_period("Hoja1", [], "export.xlsx", "Código | Nombre | Débito 2025 | Crédito 2025").year == "2025"
 
 
 def test_a_2024_balance_printed_in_2025_is_a_2024_balance(tmp_path):
@@ -167,6 +172,12 @@ def test_one_balance_column_per_year_is_read_per_year(tmp_path):
     assert validation.periods == ["2024", "2025"]
     assert _balances(parsed, "2024")["1105"] == 100 and _balances(parsed, "2025")["1105"] == 900
     assert _balances(parsed, "2025")["4135"] == -5_000
+
+
+def test_a_single_dated_column_does_not_replace_the_balance_column(tmp_path):
+    rows = [["Código", "Nombre", "Saldo final", "Presupuesto 2026"], *[[code, name, value, 1] for code, name, _, _, _, value in ACCOUNTS]]
+    validation, parsed = _trial_balance(tmp_path, "bp_2025.xlsx", {"Hoja1": rows})
+    assert validation.periods == ["2025"] and _balances(parsed, "2025")["1105"] == 1_000
 
 
 def test_final_balance_split_in_debit_and_credit_columns_is_netted(tmp_path):
@@ -388,6 +399,9 @@ def test_a_provision_or_an_ownership_share_must_appear_in_the_quote():
 def test_a_short_quote_cannot_support_an_adjustment():
     adjustments, _, notes = _analyze({"adjustments": [_adjustment(350, "accionista")]})
     assert adjustments == [] and "cita no encontrada" in notes
+    # Un renglón corto de tabla (concepto y cifra) sí es evidencia suficiente.
+    adjustments, _, _ = _analyze({"adjustments": [_adjustment(85_000, "abogados | 85.000")]})
+    assert [a.amount_cop for a in adjustments] == [85_000_000]
 
 
 # ---------------------------------------------------------------------------
