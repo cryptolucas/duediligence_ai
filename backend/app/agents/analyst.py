@@ -32,9 +32,9 @@ from app.schemas.deal import (
     SourceCitation,
     SourceDocument,
 )
-from app.services.citation_guard import build_citation, verify_quote
+from app.services.citation_guard import MIN_CLAIM_QUOTE_CHARS, build_citation, value_supported_by_quote, verify_quote
 from app.services.llm_client import LLMError
-from app.services.numbers import amount_supported_by_text
+from app.services.numbers import amount_supported_by_text, unit_multiplier_in_text
 
 AUTHORITATIVE_TYPES = {"CHAMBER_OF_COMMERCE_CERT", "FINANCIAL_STATEMENTS_PDF", "TRIAL_BALANCE_XLSX"}
 
@@ -67,7 +67,12 @@ def _fact_from_proposal(
     if citation is None:
         rejected.append(f"{label}: cita no encontrada en los documentos")
         return CitedFact(label=label, status="MISSING_DATA")
-    status = "VERIFIED" if _doc_type(documents, citation.document_id) in AUTHORITATIVE_TYPES else "UNVERIFIED"
+    # VERIFIED exige dos cosas: fuente autoritativa y que el valor esté en la cita (no basta con que la cita exista).
+    supported = value_supported_by_quote(proposal.value, citation.exact_quote)
+    if not supported:
+        rejected.append(f"{label}: el valor «{proposal.value.strip()[:60]}» no aparece en la cita; queda sin verificar")
+    authoritative = _doc_type(documents, citation.document_id) in AUTHORITATIVE_TYPES
+    status = "VERIFIED" if authoritative and supported else "UNVERIFIED"
     return CitedFact(label=label, value=proposal.value.strip(), status=status, citation=citation)
 
 
@@ -81,6 +86,7 @@ def missing_profile() -> dict:
 
 
 ANALYST_MAX_CHUNKS = 4
+_PROVISION_RE = re.compile(r"provisi", re.IGNORECASE)
 
 
 def _norm(text: str) -> str:
@@ -152,12 +158,16 @@ def analyze_with_llm(
         if prop.period not in periods:
             rejected.append(f"Ajuste '{prop.title}': periodo {prop.period} fuera del análisis")
             continue
-        result = verify_quote(documents, prop.evidence.document_id, prop.evidence.page_or_sheet, prop.evidence.exact_quote, 0.85)
+        result = verify_quote(
+            documents, prop.evidence.document_id, prop.evidence.page_or_sheet, prop.evidence.exact_quote, 0.85, MIN_CLAIM_QUOTE_CHARS
+        )
         if result.citation is None:
             rejected.append(f"Ajuste '{prop.title}': cita no encontrada literalmente")
             continue
         doc = by_id[result.citation.document_id]
-        multiplier = units_multiplier(doc)
+        # La unidad escrita junto a la cifra ("$350 millones") manda sobre la unidad general del documento.
+        inline_unit = unit_multiplier_in_text(prop.amount_as_reported, result.citation.exact_quote)
+        multiplier = inline_unit if inline_unit is not None else units_multiplier(doc)
         amount_cop = abs(prop.amount_as_reported) * multiplier * (1 if prop.direction == "ADD_BACK" else -1)
         literal_ok = amount_supported_by_text(prop.amount_as_reported, result.citation.exact_quote, (1.0,))
         supplementary = is_supplementary(doc)
@@ -171,7 +181,9 @@ def analyze_with_llm(
             )
         if not literal_ok:
             rationale = f"⚠ La cifra propuesta no aparece literalmente en la cita; requiere revisión. {rationale}"
-        rationale += f" (Monto convertido desde {doc.reported_units}.)"
+        rationale += (
+            " (Monto en la unidad escrita junto a la cifra en la cita.)" if inline_unit is not None else f" (Monto convertido desde {doc.reported_units}.)"
+        )
         adjustments.append(
             EbitdaAdjustment(
                 id=f"adj_{prop.period}_{n:02d}",
@@ -192,7 +204,8 @@ def analyze_with_llm(
         if citation is None:
             rejected.append(f"Límite estatutario '{limit.label}': cita no encontrada")
             continue
-        limits.append(CitedFact(label=limit.label, value=limit.value, status="VERIFIED", citation=citation))
+        authoritative = _doc_type(documents, citation.document_id) in AUTHORITATIVE_TYPES
+        limits.append(CitedFact(label=limit.label, value=limit.value, status="VERIFIED" if authoritative else "UNVERIFIED", citation=citation))
 
     shareholders = []
     for holder in response.shareholders:
@@ -201,34 +214,55 @@ def analyze_with_llm(
             rejected.append(f"Accionista '{holder.name}': cita no encontrada")
             continue
         authoritative = _doc_type(documents, citation.document_id) in AUTHORITATIVE_TYPES
+        named = value_supported_by_quote(holder.name, citation.exact_quote)
+        ownership_pct = holder.ownership_pct
+        if ownership_pct is not None and not amount_supported_by_text(ownership_pct, citation.exact_quote, (1.0,)):
+            rejected.append(f"Accionista '{holder.name}': el porcentaje no aparece en la cita; se deja sin porcentaje")
+            ownership_pct = None
+        if not named:
+            rejected.append(f"Accionista '{holder.name}': el nombre no aparece en la cita; queda sin verificar")
         shareholders.append(
             Shareholder(
                 name=holder.name,
-                ownership_pct=holder.ownership_pct,
-                verification_status="VERIFIED" if authoritative else "UNVERIFIED",
+                ownership_pct=ownership_pct,
+                verification_status="VERIFIED" if authoritative and named else "UNVERIFIED",
                 citation=citation,
             )
         )
 
     proceedings = []
     for n, proc in enumerate(response.legal_proceedings, start=1):
-        result = verify_quote(documents, proc.evidence.document_id, proc.evidence.page_or_sheet, proc.evidence.exact_quote, 0.85)
+        result = verify_quote(
+            documents, proc.evidence.document_id, proc.evidence.page_or_sheet, proc.evidence.exact_quote, 0.85, MIN_CLAIM_QUOTE_CHARS
+        )
         if result.citation is None:
             rejected.append(f"Proceso '{proc.description[:60]}': cita no encontrada")
             continue
-        multiplier = units_multiplier(by_id[result.citation.document_id])
+        quote = result.citation.exact_quote
+        doc_multiplier = units_multiplier(by_id[result.citation.document_id])
+
+        def to_cop(amount: float) -> float:
+            inline = unit_multiplier_in_text(amount, quote)
+            return abs(amount) * (inline if inline is not None else doc_multiplier)
+
         claimed = proc.claimed_amount_as_reported
-        if claimed is not None and not amount_supported_by_text(claimed, result.citation.exact_quote, (1.0,)):
+        if claimed is not None and not amount_supported_by_text(claimed, quote, (1.0,)):
             rejected.append(f"Proceso '{proc.description[:60]}': cuantía no literal en la cita; se deja sin cuantía")
             claimed = None
+        # La provisión reduce la exposición: solo se acepta si la cita habla de una provisión y trae la cifra. Que el
+        # número aparezca no basta: una "provisión" igual a la pretensión dejaría la exposición en cero sin respaldo.
+        provisioned = proc.provisioned_amount_as_reported
+        if provisioned and not (_PROVISION_RE.search(quote) and amount_supported_by_text(provisioned, quote, (1.0,))):
+            rejected.append(f"Proceso '{proc.description[:60]}': provisión no literal en la cita; se toma sin provisión")
+            provisioned = 0.0
         proceedings.append(
             LegalProceeding(
                 id=f"lit_{n:02d}_{proc.proceeding_type.lower()}",
                 proceeding_type=proc.proceeding_type,
                 description=proc.description
                 + (" (según «Otros archivos»: verificar con las notas o el abogado)" if is_supplementary(by_id[result.citation.document_id]) else ""),
-                claimed_amount_cop=None if claimed is None else abs(claimed) * multiplier,
-                provisioned_amount_cop=abs(proc.provisioned_amount_as_reported) * multiplier,
+                claimed_amount_cop=None if claimed is None else to_cop(claimed),
+                provisioned_amount_cop=to_cop(provisioned) if provisioned else 0.0,
                 probability=proc.probability,
                 citation=result.citation,
             )
@@ -297,9 +331,10 @@ def analyze_with_rules(documents: Sequence[SourceDocument], notes: list[str]) ->
 def resolve_company(profile: CorporateProfile, hints: dict, documents: Sequence[SourceDocument]) -> dict:
     """Identidad del deal: datos citados del certificado o, en su defecto, los que digitó el analista."""
     def value(fact: CitedFact, hint_key: str) -> str:
-        if fact.value:
+        # Dato verificado > lo que digitó el analista > dato extraído sin verificar.
+        if fact.value and fact.status == "VERIFIED":
             return fact.value
-        return (hints.get(hint_key) or "").strip() or "MISSING_DATA"
+        return (hints.get(hint_key) or "").strip() or fact.value or "MISSING_DATA"
 
     ciiu_raw = value(profile.ciiu_primary, "ciiu_code")
     ciiu_match = re.match(r"\d{4}", ciiu_raw)
