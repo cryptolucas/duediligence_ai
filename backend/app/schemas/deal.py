@@ -295,6 +295,13 @@ class DealDossier(_StrictModel):
             "El motor suma el resultado del ejercicio calculado al patrimonio al validar la ecuación contable."
         ),
     )
+    partial_year_periods: List[str] = Field(
+        default_factory=list,
+        description=(
+            "Periodos cuyo balance de prueba no cubre un año completo (corte intermedio). El motor no calcula con "
+            "ellos crecimientos, días de rotación, deuda/EBITDA ni valoración."
+        ),
+    )
     documents: List[SourceDocument]
     mapped_accounts: List[MappedAccountItem]
     unreadable_or_unmapped_items: List[UnreadableItem] = Field(default_factory=list)

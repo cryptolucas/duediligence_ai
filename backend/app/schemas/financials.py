@@ -161,6 +161,7 @@ class EngineWarning(BaseModel):
         "MISSING_BENCHMARK",
         "MISSING_PERIOD_DATA",
         "DIVISION_BY_ZERO",
+        "PARTIAL_PERIOD",
     ]
     period: Optional[str] = None
     message: str

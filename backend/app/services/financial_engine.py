@@ -520,9 +520,15 @@ def run_financial_engine(
     periods: Optional[Sequence[str]] = None,
     balance_tolerance_cop: float = DEFAULT_BALANCE_TOLERANCE_COP,
     pre_closing_periods: Sequence[str] = (),
+    partial_periods: Sequence[str] = (),
 ) -> FinancialEngineResult:
-    """Ejecuta todos los cálculos deterministas del expediente y devuelve un resultado completo."""
+    """Ejecuta todos los cálculos deterministas del expediente y devuelve un resultado completo.
+
+    ``partial_periods``: periodos que no cubren un año completo (balance intermedio). Sus flujos no son comparables con
+    un año: no se calculan con ellos crecimientos, días de rotación, deuda/EBITDA, TCAC ni valoración.
+    """
     pre_closing = set(pre_closing_periods)
+    partial = set(partial_periods)
     started = time.perf_counter()
     ledger = CategoryLedger(accounts)
     ordered_periods = sorted(set(periods) if periods else {a.period for a in accounts})
@@ -554,11 +560,30 @@ def run_financial_engine(
             balance_tolerance_cop,
             income.net_income_cop if period in pre_closing else 0.0,
         )
+        working_capital = compute_working_capital(income, balance)
+        leverage = compute_leverage(income, balance)
+        if period in partial or previous in partial:
+            income = income.model_copy(update={"revenue_growth_yoy_pct": None})
+        if period in partial:
+            working_capital = working_capital.model_copy(
+                update={"nwc_pct_of_revenue": None, "dso_days": None, "dio_days": None, "dpo_days": None, "cash_conversion_cycle_days": None}
+            )
+            leverage = leverage.model_copy(update={"net_debt_to_ebitda_reported": None, "net_debt_to_ebitda_adjusted": None})
+            warnings.append(
+                EngineWarning(
+                    code="PARTIAL_PERIOD",
+                    period=period,
+                    message=(
+                        f"El balance de {period} no cubre el año completo: no se calculan con él crecimientos, días de "
+                        "rotación, deuda/EBITDA ni valoración."
+                    ),
+                )
+            )
         bridges.append(bridge)
         income_rows.append(income)
         balance_rows.append(balance)
-        wc_rows.append(compute_working_capital(income, balance))
-        leverage_rows.append(compute_leverage(income, balance))
+        wc_rows.append(working_capital)
+        leverage_rows.append(leverage)
 
         check = balance.balance_check
         if not check.is_balanced:
@@ -595,7 +620,8 @@ def run_financial_engine(
         )
 
     first, last = income_rows[0], income_rows[-1]
-    years = len(ordered_periods) - 1
+    # Con un extremo parcial el TCAC no es comparable (years = 0 lo deja como no calculable).
+    years = 0 if {first.period, last.period} & partial else len(ordered_periods) - 1
     growth = GrowthSummary(
         first_period=first.period,
         last_period=last.period,
@@ -614,9 +640,22 @@ def run_financial_engine(
     )
     if valuation.status == "MISSING_DATA":
         warnings.append(EngineWarning(code="MISSING_BENCHMARK", message=valuation.message or "Sin benchmark."))
+    last_is_partial = last.period in partial
+    if last_is_partial and valuation.status == "OK":
+        valuation = valuation.model_copy(
+            update={
+                "status": "NOT_MEANINGFUL",
+                "scenarios": [],
+                "message": (
+                    f"El último periodo ({last.period}) no cubre el año completo: la valoración por múltiplos necesita el "
+                    "EBITDA de doce meses. Cargue el balance del cierre anual."
+                ),
+            }
+        )
 
     base_equity = next((s.equity_value_cop for s in valuation.scenarios if s.scenario == "BASE"), None)
-    contingencies = compute_contingency_exposure(legal_proceedings, last.ebitda_adjusted_cop, base_equity)
+    # Con un periodo parcial la exposición no se expresa como % del EBITDA (EBITDA 0 = razón no calculable).
+    contingencies = compute_contingency_exposure(legal_proceedings, 0.0 if last_is_partial else last.ebitda_adjusted_cop, base_equity)
 
     return FinancialEngineResult(
         engine_version=ENGINE_VERSION,
@@ -654,6 +693,7 @@ def recalculate_dossier(
         periods=dossier.periods,
         balance_tolerance_cop=balance_tolerance_cop,
         pre_closing_periods=dossier.pre_closing_trial_balance_periods,
+        partial_periods=dossier.partial_year_periods,
     )
     return adjustments, result
 

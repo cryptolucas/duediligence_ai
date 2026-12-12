@@ -55,6 +55,7 @@ class DealDossierState(TypedDict, total=False):
     mapped_accounts: list[MappedAccountItem]
     unreadable_items: list[UnreadableItem]
     pre_closing_periods: list[str]
+    partial_periods: list[str]
     periods: list[str]
     # Nodo 2
     ebitda_adjustments: list[EbitdaAdjustment]
@@ -91,6 +92,7 @@ def node_ingestor_and_puc_mapper(state: DealDossierState, config: RunnableConfig
             "mapped_accounts": seed.mapped_accounts,
             "unreadable_items": seed.unreadable_or_unmapped_items,
             "pre_closing_periods": seed.pre_closing_trial_balance_periods,
+            "partial_periods": seed.partial_year_periods,
             "periods": seed.periods,
             "processing_log": [timer.entry(f"Caso demo: {len(seed.mapped_accounts)} cuentas precargadas con cita.")],
         }
@@ -123,6 +125,7 @@ def node_deterministic_financial_engine(state: DealDossierState, config: Runnabl
         legal_proceedings=state["corporate_profile"].legal_proceedings,
         periods=state["periods"],
         pre_closing_periods=state.get("pre_closing_periods", []),
+        partial_periods=state.get("partial_periods", []),
     )
     balanced = sum(1 for b in result.balance_sheet if b.balance_check.is_balanced)
     return {
@@ -315,6 +318,7 @@ def run_deal_pipeline(
         city=company["city"],
         periods=final["periods"],
         pre_closing_trial_balance_periods=final.get("pre_closing_periods", []),
+        partial_year_periods=final.get("partial_periods", []),
         documents=final["documents"],
         mapped_accounts=final["mapped_accounts"],
         unreadable_or_unmapped_items=final["unreadable_items"],
