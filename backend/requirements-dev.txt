@@ -1,0 +1,4 @@
+# Desarrollo y CI: dependencias de producción + herramientas de prueba (no van en la imagen de despliegue).
+-r requirements.txt
+
+pytest==9.2.0
